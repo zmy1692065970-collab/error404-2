@@ -1,6 +1,8 @@
-export default {
-  order: 1,
-  owner: '成员 A',
-  name: '平台与权限',
-  task: '接入身份认证，提供角色、部门范围检查及审计记录。'
+export async function api(path, data) {
+  const options = data === undefined ? {} : {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data)
+  }
+  const res = await fetch('/api/v1/' + path, { ...options, signal: AbortSignal.timeout(10000) })
+  if (!res.ok) throw new Error('请求失败，请检查连接后重试。')
+  return res.status === 204 ? null : res.json()
 }

@@ -1,6 +1,6 @@
-export default {
-  order: 3,
-  owner: '成员 C',
-  name: '知识审核',
-  task: '管理知识草稿、审核与发布，向问答模块提供有效资料。'
-}
+export const topics = [
+  { name: '校园卡', question: '校园卡丢了怎么办？', mark: '卡' },
+  { name: '教务', question: '怎么申请在读证明？', mark: '教' },
+  { name: '后勤', question: '宿舍设施坏了怎么报修？', mark: '修' },
+  { name: '学生事务', question: '学生证丢了怎么补办？', mark: '证' }
+]

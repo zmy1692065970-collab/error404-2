@@ -1,6 +1,6 @@
 # 校园事务问答智能客服系统
 
-四人课程项目的开发起点。Vue 3 工作台通过 Vite 代理访问 Spring Boot，后端实际查询 H2 后返回连接状态。当前仅实现环境检查。登录、业务问答、知识审核与人工咨询留给后续迭代。
+学生端支持在线提问、带来源的示例答复、本人问答记录、人工咨询提交与状态查询。Vue 3 通过 Vite 访问 Spring Boot，咨询记录写入 H2。每个浏览器会话使用独立的演示学生身份。
 
 ## 本地运行
 
@@ -15,7 +15,7 @@
 .\dev.ps1 frontend
 ```
 
-浏览器打开 `http://127.0.0.1:5174`，工作台应显示“已连接后端和 H2”。后端监听 18081，两个终端分别按 Ctrl+C 停止。H2 使用内存模式，重启后数据清空。首次运行需要联网下载依赖。
+浏览器打开 `http://127.0.0.1:5174`，点击“校园卡丢了怎么办？”可以查看答复，再打开“问答记录”查看刚才的问题。后端监听 18081，两个终端分别按 Ctrl+C 停止。H2 使用内存模式，重启后数据清空。首次运行需要联网下载依赖。
 
 在 macOS 或 Linux 上，可在 `backend/` 执行 `mvn spring-boot:run`，在 `frontend/` 依次执行 `pnpm install --frozen-lockfile` 和 `pnpm dev`。
 
@@ -34,6 +34,6 @@
 
 ## 接口与验证
 
-目前的可调用接口为 `GET /api/v1/health`。数据库查询成功时返回 HTTP 200 和 `{"database":"UP"}`，查询失败时返回 HTTP 503 和 `{"database":"DOWN"}`。页面上的“重新检查”会再次请求接口。
+学生端通过 POST /api/v1/demo-session 建立会话。/api/v1/questions 与 /api/v1/tickets 均支持 POST 提交和 GET 查询本会话的记录。人工咨询提交前需选择部门并确认共享。课程演示包含四条示例办事指南及常见问法，其他问题可转人工。客服受理、正式认证、正式校方资料和审核流程属于后续迭代。环境检查接口为 `GET /api/v1/health`。数据库查询成功时返回 HTTP 200 和 `{"database":"UP"}`，查询失败时返回 HTTP 503 和 `{"database":"DOWN"}`。
 
 后端在 `backend/` 执行 `mvn test`。前端在 `frontend/` 执行 `pnpm install --frozen-lockfile` 后执行 `pnpm build`。
