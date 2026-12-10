@@ -1,6 +1,6 @@
 # 校园事务问答智能客服系统
 
-学生端支持在线提问、带来源的示例答复、本人问答记录、人工咨询提交与状态查询。Vue 3 通过 Vite 访问 Spring Boot，咨询记录写入 H2。每个浏览器会话使用独立的演示学生身份。
+学生端支持在线提问、带来源的示例答复、本人问答记录、人工咨询提交与状态查询。Vue 3 通过 Vite 访问 Spring Boot，咨询记录写入 H2。学生使用独立的本地账号注册、登录和退出，问答、反馈及咨询单按账号隔离。
 
 ## 本地运行
 
@@ -15,7 +15,7 @@
 .\dev.ps1 frontend
 ```
 
-浏览器打开 `http://127.0.0.1:5174`，点击“校园卡丢了怎么办？”可以查看答复，再打开“问答记录”查看刚才的问题。后端监听 18081，两个终端分别按 Ctrl+C 停止。H2 使用内存模式，重启后数据清空。首次运行需要联网下载依赖。
+浏览器打开 `http://127.0.0.1:5174`，首次点击“注册学生账号”，使用 4–24 位字母、数字或下划线作为账号，设置 8–128 位密码。进入服务台后点击“校园卡丢了怎么办？”可以查看答复，再打开“问答记录”查看刚才的问题。后端监听 18081，两个终端分别按 Ctrl+C 停止。H2 数据保存在 backend/data/。后端重启后重新登录即可查看已有记录。首次运行需要联网下载依赖。
 
 在 macOS 或 Linux 上，可在 `backend/` 执行 `mvn spring-boot:run`，在 `frontend/` 依次执行 `pnpm install --frozen-lockfile` 和 `pnpm dev`。
 
@@ -32,8 +32,21 @@
 
 四个模块共用一个后端进程。每个模块维护自己的数据写入，跨模块通过服务方法交换数据。第一轮可先约定身份、证据、工单提交的数据结构，再各自在模块分支实现，用一次联调串起“有效资料回答”和“无依据转人工”两个场景。
 
+## B 模块联调与演示
+
+1. 在在线问答输入“你好，请问我的饭卡不见了，该怎么办呀？”。回答卡片展示答复时间、示例来源、版本和适用范围。
+2. 选择“校园卡去哪里补办？”，再点“东校区”。点“西校区”可以更正条件。打开问答记录可查看各次回答所引用的版本和范围。
+3. 对有依据的回答选择“有帮助”“信息不全”或“内容有误”。同一学生对同一回答保留最后一次选择。
+4. 输入“补校园卡具体收费多少？”或“帮我查一下我的余额”，检查相应提示。点“转人工咨询”后可编辑摘要、选择部门并确认共享。只有提交表单才会创建咨询单。
+
+C 侧对接点为 knowledge/PublishedGuides.java。B 传入事务标识和答复时刻，C 提供该时刻已审核发布且学生可见的有效资料，含标题、版本、适用范围及正文。目前实现采用本地发布样例，支持 CARD_LOSS、CARD_DESK、ENROLLMENT、REPAIR、STUDENT_ID 五类事务。B 在选定范围内生成答复并保存引用快照。不同适用资料同时命中或读取失败会给出人工咨询入口。
+
+POST /api/v1/questions 接收 text，可选 replyTo 指向本人需要澄清或更正的问答记录。响应保留 text、answer、source，并提供 id、kind、evidence、answeredAt、contextQuestion、feedback。GET /api/v1/questions 按时间从新到旧返回本人的回答快照。POST /api/v1/questions/{id}/feedback 接收 value（HELPFUL、INCOMPLETE、INCORRECT），成功返回 204。
+
 ## 接口与验证
 
-学生端通过 POST /api/v1/demo-session 建立会话。/api/v1/questions 与 /api/v1/tickets 均支持 POST 提交和 GET 查询本会话的记录。人工咨询提交前需选择部门并确认共享。课程演示包含四条示例办事指南及常见问法，其他问题可转人工。客服受理、正式认证、正式校方资料和审核流程属于后续迭代。环境检查接口为 `GET /api/v1/health`。数据库查询成功时返回 HTTP 200 和 `{"database":"UP"}`，查询失败时返回 HTTP 503 和 `{"database":"DOWN"}`。
+学生端通过 /api/v1/auth/register 和 /api/v1/auth/login 注册或登录，通过 /api/v1/auth/me 恢复会话，使用 /api/v1/auth/logout 退出。/api/v1/questions 与 /api/v1/tickets 均支持 POST 提交和 GET 查询本人账号的记录。人工咨询提交前需选择部门并确认共享。课程演示包含四类校园事务的示例指南及常见问法，其他问题可转人工。客服受理、学校统一身份认证、正式校方资料和审核流程属于后续迭代。环境检查接口为 `GET /api/v1/health`。数据库查询成功时返回 HTTP 200 和 `{"database":"UP"}`，查询失败时返回 HTTP 503 和 `{"database":"DOWN"}`。
 
 后端在 `backend/` 执行 `mvn test`。前端在 `frontend/` 执行 `pnpm install --frozen-lockfile` 后执行 `pnpm build`。
+
+登录页照片来自 Unsplash（photo-1498243691581-b145c3f54a5a），随前端资源本地加载。

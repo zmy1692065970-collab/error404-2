@@ -37,7 +37,6 @@ class StudentFlowTest {
     }
 
     private MockHttpSession signIn() throws Exception {
-        var result = api.perform(post("/api/v1/demo-session")).andExpect(status().isNoContent()).andReturn();
-        return (MockHttpSession) result.getRequest().getSession(false);
+        return TestStudents.register(api);
     }
 }

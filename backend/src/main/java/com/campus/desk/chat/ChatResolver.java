@@ -1,0 +1,70 @@
+package com.campus.desk.chat;
+
+import com.campus.desk.knowledge.PublishedGuides;
+import com.campus.desk.knowledge.PublishedGuides.Evidence;
+import java.time.Instant;
+import java.util.List;
+import org.springframework.stereotype.Service;
+
+@Service
+class ChatResolver {
+    record Result(String kind, String answer, Evidence evidence, String contextQuestion) {}
+    private final PublishedGuides guides;
+
+    ChatResolver(PublishedGuides guides) { this.guides = guides; }
+
+    Result resolve(String text, String previousQuestion, Instant now) {
+        String q = normalize(text);
+        if (q.matches(".*(查|查询|查看|看看|告诉我|帮我).*(我的|本人)?(余额|成绩|审批结果|资格结果).*")) {
+            return message("OUT_OF_SCOPE", "我只能提供办事指引，无法查询个人账户或审批结果。需要协助时，可以转人工咨询。");
+        }
+        String campus = null;
+        if (q.equals("东校区") || q.equals("西校区")) {
+            if (previousQuestion == null) return noEvidence();
+            campus = q;
+            q = normalize(previousQuestion).replace("东校区", "").replace("西校区", "");
+        } else if (q.contains("东校区") != q.contains("西校区")) {
+            campus = q.contains("东校区") ? "东校区" : "西校区";
+            q = q.replace(campus, "");
+        }
+        String topic = topic(q);
+        if (topic == null) return noEvidence();
+        boolean needsCampus = topic.equals("CARD_DESK");
+        String context = needsCampus ? (previousQuestion != null && (text.equals("东校区") || text.equals("西校区")) ? previousQuestion : text) : null;
+        List<Evidence> available;
+        try {
+            available = guides.forTopic(topic, now);
+        } catch (RuntimeException unavailable) {
+            return message("UNAVAILABLE", "知识服务暂时无法读取资料。请稍后重试，或转人工咨询。");
+        }
+        if (available.isEmpty()) return noEvidence();
+        if (needsCampus && campus == null) {
+            return new Result("CLARIFY", "两个演示校区的补办地点不同。请选择你需要咨询的校区。", null, context);
+        }
+        String scope = campus;
+        var matching = available.stream().filter(e -> e.scope().equals("各校区学生") || e.scope().equals(scope)).distinct().toList();
+        if (matching.isEmpty()) return noEvidence();
+        if (matching.size() > 1) return message("CONFLICT", "当前有多条适用资料，无法确认应采用哪一条。请转人工核实。");
+        Evidence evidence = matching.get(0);
+        return new Result("ANSWERED", evidence.body(), evidence, context);
+    }
+
+    private static String normalize(String text) {
+        return text.replaceAll("[\\p{P}\\s]", "").replaceFirst("^(你好|您好)?(请问|想问一下|我想问一下)?", "")
+                .replaceFirst("^(我的|我)", "").replaceFirst("(谢谢|呢|呀|啊)$", "");
+    }
+
+    // 整句匹配避免仅凭“校园卡”等词对收费、时限或个人结果作答。
+    private static String topic(String q) {
+        String card = "(校园卡|饭卡|一卡通)";
+        if (q.matches(card + "(丢了|遗失了?|丢失了?|不见了|掉了)(该?怎么办|要怎么挂失)?|" + card + "(怎么|如何)挂失|(如何|怎么)挂失" + card)) return "CARD_LOSS";
+        if (q.matches(card + "(去|要去)?(哪儿|哪里|哪个窗口)(补办|补卡)|" + card + "(补办|补卡)(地点|在哪里)|在哪里补办" + card)) return "CARD_DESK";
+        if (q.matches("(怎么|如何)(申请|开具|开|办理)在读证明|在读证明(如何|怎么)(开具|开|申请|办理)")) return "ENROLLMENT";
+        if (q.matches("宿舍(设施坏了|维修)?(怎么|如何)(报修|申请)|宿舍(的)?(灯|水龙头|门锁|空调)坏了(怎么办|怎么报修)?")) return "REPAIR";
+        if (q.matches("学生证(丢了|遗失了?|不见了)?(怎么办|怎么补办|如何补办)|(怎么|如何)补办学生证")) return "STUDENT_ID";
+        return null;
+    }
+
+    private static Result message(String kind, String text) { return new Result(kind, text, null, null); }
+    private static Result noEvidence() { return message("NO_EVIDENCE", "现有资料无法支持这个问题的答复。你可以补充具体事项，或提交人工咨询。"); }
+}

@@ -1,6 +1,6 @@
 package com.campus.desk.tickets;
 
-import com.campus.desk.platform.DemoSession;
+import com.campus.desk.platform.StudentSession;
 import jakarta.servlet.http.HttpSession;
 import java.util.List;
 import java.util.UUID;
@@ -21,8 +21,8 @@ class TicketController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     Ticket submit(HttpSession session, @RequestBody Submission input) {
-        String student = DemoSession.student(session);
-        String text = DemoSession.requiredText(input.text());
+        String student = StudentSession.student(session);
+        String text = StudentSession.requiredText(input.text());
         if (!input.consent() || input.department() == null || !List.of("教务", "学生事务", "后勤", "校园卡").contains(input.department())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
@@ -35,6 +35,6 @@ class TicketController {
     @GetMapping
     List<Ticket> list(HttpSession session) {
         return db.query("SELECT id,summary,department,status FROM student_ticket WHERE student=? ORDER BY created_at DESC",
-            (row, n) -> new Ticket(row.getString(1), row.getString(2), row.getString(3), row.getString(4)), DemoSession.student(session));
+            (row, n) -> new Ticket(row.getString(1), row.getString(2), row.getString(3), row.getString(4)), StudentSession.student(session));
     }
 }
