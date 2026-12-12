@@ -43,6 +43,32 @@ export async function adminApi(identity, path, { method = 'GET', body } = {}) {
   return payload
 }
 
+/** 演示后台账号登录：返回 { username, name, role }，前端据此设置操作人身份。 */
+export async function adminLogin(username, password) {
+  let res
+  try {
+    res = await fetch('/api/v1/admin/knowledge/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(10000)
+    })
+  } catch {
+    const error = new Error('无法连接服务，请确认后端已启动。')
+    error.status = 0
+    throw error
+  }
+  let payload = null
+  try { payload = await res.json() } catch { payload = null }
+  if (!res.ok) {
+    const error = new Error((payload && payload.message) || '账号或密码不正确。')
+    error.status = res.status
+    throw error
+  }
+  return payload
+}
+
 export const admin = {
   list: (identity, status) => adminApi(identity, status ? '?status=' + encodeURIComponent(status) : ''),
   create: (identity, form) => adminApi(identity, '', { method: 'POST', body: form }),

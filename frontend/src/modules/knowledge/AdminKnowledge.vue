@@ -1,12 +1,48 @@
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
-import { admin, categories } from './module.js'
+import { ref, computed, onMounted } from 'vue'
+import { admin, adminLogin, categories } from './module.js'
 
 const emit = defineEmits(['close'])
-const savedUser = localStorage.getItem('k-admin-user') || '林编辑'
-const savedRole = localStorage.getItem('k-admin-role') || 'EDITOR'
-const identity = ref({ user: savedUser, role: savedRole })
+const saved = localStorage.getItem('k-admin-session')
+const session = ref(saved ? JSON.parse(saved) : null)
+const identity = computed(() => session.value || { user: '', role: 'EDITOR' })
 const roleName = { EDITOR: '编辑员', REVIEWER: '审核员' }
+const ACCOUNTS = [
+  { username: 'editor01', password: 'editor123', name: '林编辑', role: 'EDITOR' },
+  { username: 'reviewer01', password: 'reviewer123', name: '王审核', role: 'REVIEWER' }
+]
+const loginName = ref('')
+const loginPass = ref('')
+const loginError = ref('')
+const signing = ref(false)
+
+async function signIn() {
+  loginError.value = ''
+  if (!loginName.value.trim() || !loginPass.value) { loginError.value = '请填写账号和密码。'; return }
+  signing.value = true
+  try {
+    const me = await adminLogin(loginName.value.trim(), loginPass.value)
+    session.value = { user: me.name, role: me.role, username: me.username }
+    localStorage.setItem('k-admin-session', JSON.stringify(session.value))
+    page.value = '条目'
+    filter.value = '全部'
+    error.value = ''; notice.value = ''
+    await load()
+  } catch (e) {
+    loginError.value = e.message || '登录失败，请稍后重试。'
+  } finally {
+    signing.value = false
+  }
+}
+function fill(account) {
+  loginName.value = account.username
+  loginPass.value = account.password
+  loginError.value = ''
+}
+function signOut() {
+  session.value = null
+  localStorage.removeItem('k-admin-session')
+}
 
 const page = ref('条目')
 const filter = ref('全部')
@@ -31,11 +67,6 @@ function today() {
   const pad = (n) => String(n).padStart(2, '0')
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
 }
-function persist() {
-  localStorage.setItem('k-admin-user', identity.value.user)
-  localStorage.setItem('k-admin-role', identity.value.role)
-}
-watch(identity, persist, { deep: true })
 
 async function run(action, success) {
   if (busy.value) return
@@ -72,11 +103,6 @@ function changeFilter(value) {
   filter.value = value
   run(load)
 }
-function switchRole(role) {
-  identity.value = { ...identity.value, role }
-  notice.value = role === 'REVIEWER' ? '已切换为审核员：可以审批别人提交的条目。' : '已切换为编辑员：可以新建和提交条目。'
-}
-
 function startCreate() {
   form.value = blank()
   formError.value = ''
@@ -155,11 +181,32 @@ function canApprove(item) { return item.status === '待审核' && identity.value
 function canEdit(item) { return item.status === '草稿' || item.status === '已下架' }
 const isReviewer = computed(() => identity.value.role === 'REVIEWER')
 
-onMounted(refresh)
+onMounted(() => { if (session.value) refresh() })
 </script>
 
 <template>
-  <div class="workspace">
+  <div v-if="!session" class="login">
+    <div class="login-card">
+      <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>知识运营</div>
+      <h1>编辑员 / 审核员登录</h1>
+      <p class="login-hint">演示账号：编辑员负责新建与提交，审核员负责审批与下架。</p>
+      <form @submit.prevent="signIn">
+        <label for="k-user">账号</label>
+        <input id="k-user" v-model.trim="loginName" autocomplete="username" placeholder="例如 editor01">
+        <label for="k-pass">密码</label>
+        <input id="k-pass" v-model="loginPass" type="password" autocomplete="current-password" placeholder="请输入密码">
+        <p v-if="loginError" class="login-error" role="alert">{{ loginError }}</p>
+        <button class="primary block" :disabled="signing">{{ signing ? '登录中…' : '登录' }}</button>
+      </form>
+      <div class="accounts">
+        <button v-for="account in ACCOUNTS" :key="account.username" type="button" :disabled="signing" @click="fill(account)">
+          {{ roleName[account.role] }} {{ account.username }} / {{ account.password }}
+        </button>
+      </div>
+      <button class="link back" type="button" @click="emit('close')">返回学生端</button>
+    </div>
+  </div>
+  <div v-else class="workspace">
     <aside class="rail">
       <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>知识运营</div>
       <nav aria-label="知识运营">
@@ -167,13 +214,10 @@ onMounted(refresh)
         <button :aria-current="page === '审核记录' ? 'page' : undefined" :disabled="busy" @click="go('审核记录')"><span class="nav-icon" aria-hidden="true">◷</span>审核记录</button>
       </nav>
       <div class="identity">
-        <small>演示身份</small>
-        <div class="seg" role="group" aria-label="切换演示身份">
-          <button :aria-pressed="identity.role === 'EDITOR'" :disabled="busy" @click="switchRole('EDITOR')">编辑员</button>
-          <button :aria-pressed="identity.role === 'REVIEWER'" :disabled="busy" @click="switchRole('REVIEWER')">审核员</button>
-        </div>
-        <label class="who"><span class="sr">操作人</span><input v-model.trim="identity.user" maxlength="24" placeholder="操作人" aria-label="操作人"></label>
+        <small>当前身份</small>
+        <p class="who-line"><b>{{ identity.user }}</b> · {{ roleName[identity.role] }}</p>
         <p class="hint">编辑与审批分离：审核自己提交的条目会被拒绝。</p>
+        <button class="switch" :disabled="busy" @click="signOut">切换账号</button>
       </div>
       <div class="account"><button :disabled="busy" @click="emit('close')">返回学生端</button></div>
     </aside>
@@ -286,11 +330,24 @@ onMounted(refresh)
 <style scoped>
 .identity { margin-top:auto; padding-top:18px; border-top:1px solid #ffffff29 }
 .identity small { display:block; color:#bbc8d1; font-size:.72rem; letter-spacing:.08em; margin-bottom:8px }
-.seg { display:flex; gap:4px; background:#ffffff14; padding:3px; border-radius:6px }
-.seg button { flex:1; border:0; background:transparent; color:#dce5e8; border-radius:4px; padding:7px 4px; font-size:.82rem }
-.seg button[aria-pressed="true"] { background:#f2f0e7; color:var(--ink); font-weight:650 }
-.who input { width:100%; margin-top:8px; border:1px solid #ffffff33; background:#ffffff10; color:#f2f1e9; border-radius:5px; padding:7px 9px; font-size:.82rem }
+.who-line { color:#eef2f4; font-size:.95rem; margin:0 }
+.who-line b { font-weight:650 }
+.switch { margin-top:10px; width:100%; border:1px solid #ffffff33; background:#ffffff10; color:#dce5e8; border-radius:5px; padding:7px 9px; font-size:.8rem }
+.switch:hover:enabled { background:#ffffff1f }
 .hint { margin-top:9px; color:#aebdc7; font-size:.72rem; line-height:1.5 }
+.login { min-height:100svh; display:grid; place-items:center; background:linear-gradient(160deg,#16283a,#22405a); padding:24px }
+.login-card { width:min(100%,420px); background:#fdfcf9; border-radius:12px; padding:clamp(22px,4vw,34px); box-shadow:0 30px 60px #08131c66 }
+.login-card .brand { color:var(--navy); margin-bottom:14px }
+.login-card h1 { font:700 1.55rem/1.3 var(--serif) }
+.login-hint { color:var(--muted); font-size:.85rem; margin:8px 0 6px; line-height:1.6 }
+.login-card label { display:block; font-size:.86rem; font-weight:600; margin:14px 0 5px }
+.login-card input { width:100%; border:1px solid #bac3c6; border-radius:5px; background:#fff; color:var(--ink); padding:9px 11px; font-size:.95rem }
+.primary.block { width:100%; margin-top:18px }
+.login-error { color:#983b28; font-size:.86rem; margin:10px 0 0 }
+.accounts { display:flex; flex-direction:column; gap:6px; margin-top:16px }
+.accounts button { border:1px dashed #c3cbcd; background:#f7f5ef; color:#54606a; border-radius:6px; padding:8px; font-size:.8rem }
+.accounts button:hover:enabled { border-color:var(--navy); color:var(--ink) }
+.back { margin-top:14px; width:100%; background:none; border:0; color:var(--muted); font-size:.85rem; text-decoration:underline }
 .toolbar { display:flex; flex-wrap:wrap; gap:14px; align-items:center; justify-content:space-between; margin:4px 0 20px }
 .chips { display:flex; gap:6px; flex-wrap:wrap }
 .chips button { border:1px solid var(--line); background:#fff; color:var(--muted); border-radius:999px; padding:6px 14px; font-size:.84rem }

@@ -44,6 +44,23 @@ class KnowledgeAdminController {
         return Map.of("categories", List.of("校园卡", "教务", "后勤", "学生事务", "其他"));
     }
 
+    record LoginForm(String username, String password) {}
+
+    /** ADR-07 演示账户：编辑员负责新建与提交，审核员负责审批与下架，密码只用于演示环境。 */
+    private static final Map<String, String[]> ADMIN_ACCOUNTS = Map.of(
+            "editor01", new String[]{"editor123", "林编辑", "EDITOR"},
+            "reviewer01", new String[]{"reviewer123", "王审核", "REVIEWER"});
+
+    @PostMapping("/login")
+    Map<String, Object> login(@RequestBody LoginForm form) {
+        String username = form.username() == null ? "" : form.username().trim();
+        String[] account = ADMIN_ACCOUNTS.get(username);
+        if (account == null || !account[0].equals(form.password())) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "账号或密码不正确");
+        }
+        return Map.of("username", username, "name", account[1], "role", account[2]);
+    }
+
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     VersionView create(@RequestBody DraftForm form, HttpServletRequest request) {
