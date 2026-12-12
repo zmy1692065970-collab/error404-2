@@ -6,6 +6,8 @@
 
 准备 JDK 17、Maven 3.9+、Node.js 20+ 和 pnpm 9。在仓库根目录打开两个 PowerShell 终端，分别执行以下命令。
 
+> 知识运营台与 RAG 语义检索还需要 Docker（pgvector，端口 5433）和 Ollama 两个本地模型，完整步骤、账号与验收清单见 [`docs/本地复现教程.md`](docs/本地复现教程.md)。
+
 
 ```powershell
 .\dev.ps1 backend

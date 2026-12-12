@@ -34,11 +34,11 @@
 - 处理：等网络/加速器恢复后重试 `git push origin main`；本地提交不会丢。
 - 沙箱内经验（历史）：`git.exe` 全路径 + `http.sslBackend=openssl` + 自签 CA bundle + 凭据管理器 `gho_` token 走 `http.extraheader`，curl/node 直连 TLS 均失败。
 
-## 5. H2 内存库重启清空
+## 5. H2 文件库与会话（容易误判成“数据丢了”）
 
-- 现象：重启后端后，运营台里手工建的条目全没了，只剩 `data.sql` 的 4 条；学生会话也失效（回到登录页）。
-- 原因：`jdbc:h2:mem:` 内存库 + 会话在内存。
-- 规避：演示前重新造数据；若要保留请换文件型 H2 或 MySQL/PG。
+- 现象：重启后端后学生会话失效、回到登录页；从别的目录启动后端时，运营台里手工建的条目“看起来没了”。
+- 原因：`spring.datasource.url=jdbc:h2:file:./data/campus-desk` 是**文件库**（不是内存库），`./data` 相对启动目录；会话（`HttpSession`）在内存，重启必然重新登录。
+- 规避：始终用仓库根的 `.\dev.ps1 backend` 启动（它会 `Push-Location backend`），或手动 `cd backend` 后再 `mvn spring-boot:run`；清库 = 删 `backend/data/`；同一库文件只允许一个进程打开，后端未停就再起会报锁文件错误。
 
 ## 6. 中文乱码排查
 

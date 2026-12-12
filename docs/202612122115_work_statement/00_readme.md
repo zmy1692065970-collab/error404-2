@@ -21,14 +21,14 @@
 | 权限口径修正：工作人员兼任编写+审核，自审 403 | 【已验证可用】 | 自审接口实测 403，他人审核 200；`mvn test` 23 通过；commit 4c4f0b7 | 无 |
 | 学生端登录与证据问答（队友 2bcaf23 基线） | 【已验证可用】 | `studemo1/pass1234` 登录；问答返回 `来源 知识库 · 标题 · 版本 v1.0` | 继续与 B/D 合并 |
 | 依赖安装与前端构建 | 【已验证可用】 | `pnpm install --frozen-lockfile` 998ms 完成（esbuild 构建脚本被 pnpm 忽略，vite 仍可运行） | 无 |
-| 推送到 GitHub | 【未开始】 | 本地 commit 4c4f0b7 + a1924f0 未推送；曾报 `Failed to connect to github.com:443` | 已开加速器，执行 `git push origin main` 并确认 |
+| 推送到 GitHub | 【已验证可用】 | 加速器生效后推送成功：`d6beffe..c198b73 main -> main`，`git log origin/main -3` = c198b73 / 4c4f0b7 / a1924f0 | 无 |
 | 生产部署/演示环境固化 | 【未开始】 | — | 写启动脚本，固定账号与种子数据 |
 
 ## ③ 硬性规则与项目约定
 
 - 端口固定：前端 5174、后端 18081、RAG 8011、pgvector 5433（本机 5432 是另一套 PostgreSQL 14，禁止占用）。
 - 演示账号：学生 `studemo1/pass1234`；工作人员 `staff01/staff123`（林编辑）、`staff02/staff123`（王审核）。密码仅演示，不得用于生产。
-- 知识库 DDL 与种子：`backend/src/main/resources/schema.sql`（knowledge_item / knowledge_version / knowledge_review / student_account 等）；H2 为内存库，**重启即清空**，知识条目会重新从 `data.sql` 生成。
+- 知识库 DDL 与种子：`backend/src/main/resources/schema.sql`（knowledge_item / knowledge_version / knowledge_review / student_account 等）；H2 为**文件库**（`spring.datasource.url=jdbc:h2:file:./data/campus-desk`），重启数据不丢，仅会话在内存、重启后需重新登录。
 - 索引同步：发布先入 RAG 再改状态，入库失败整体回滚（ST-K09）；下架/到期清理索引失败只告警不阻断（检索侧有有效期兜底）。
 - 权限：工作人员兼任编写与审核；**提交人/编写人不能审核自己的条目**（approve/reject 均校验）。
 - RAG 边界：只答事实类指引；收费、时限、电话、余额、审批进度等细节一律 `NO_EVIDENCE`，不交给模型臆造。
@@ -54,7 +54,7 @@
 
 - 首答延迟约 8 秒（本地 7B 模型 + 首次加载），并发能力未压测；上线前需评估。
 - 相似度阈值 0.55 只在当前 8 条示例语料上标定过，换语料/换嵌入模型必须重新标定。
-- H2 内存库重启后知识条目会重置（seed 仅 4 条 + 今天手工建的会被清掉）；演示前需重新造数据或换持久库。
+- H2 文件库的 `./data` 是相对**启动目录**的：从别处启动会“看起来数据丢了”（实际写到另一个 `data/`）；同一文件库只允许一个进程打开，后端没停就再起会报锁错误。
 - 推送是否成功取决于当前加速器稳定性（今天多次 `Failed to connect to github.com:443`），以 `git log origin/main` 为准。
 - 与 A/B/D 的接口契约尚未正式冻结：检索返回结构、审计事件、引用字段仍需对齐。
 - `知识运营台` 页面在窄屏/移动端未适配。
@@ -62,5 +62,6 @@
 ## 目录索引
 
 - `01_todo.md` —— 剩余待办、验收步骤、今天的实测截图与命令；接手先看这个。
-- `02_pitfalls.md` —— 今天踩过的坑（Docker BOM、GitHub 连接、H2 内存库、UTF-8 输出），复现与规避。
+- `02_pitfalls.md` —— 今天踩过的坑（Docker BOM、GitHub 连接、H2 文件库与会话、UTF-8 输出），复现与规避。
 - `03_decisions.md` —— 架构与权限决策的展开版（含备选方案对比）。
+- [`../本地复现教程.md`](../本地复现教程.md) —— 从零跑通的完整教程（环境版本、向量库/Ollama/RAG/前后端启动、账号、验收清单、常见问题）。
