@@ -46,10 +46,10 @@ class KnowledgeAdminController {
 
     record LoginForm(String username, String password) {}
 
-    /** ADR-07 演示账户：编辑员负责新建与提交，审核员负责审批与下架，密码只用于演示环境。 */
+    /** ADR-07 演示账户：两位工作人员都能编写与审核，但审核别人的条目；密码只用于演示环境。 */
     private static final Map<String, String[]> ADMIN_ACCOUNTS = Map.of(
-            "editor01", new String[]{"editor123", "林编辑", "EDITOR"},
-            "reviewer01", new String[]{"reviewer123", "王审核", "REVIEWER"});
+            "staff01", new String[]{"staff123", "林编辑", "STAFF"},
+            "staff02", new String[]{"staff123", "王审核", "STAFF"});
 
     @PostMapping("/login")
     Map<String, Object> login(@RequestBody LoginForm form) {

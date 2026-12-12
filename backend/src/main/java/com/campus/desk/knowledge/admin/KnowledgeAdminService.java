@@ -20,7 +20,8 @@ import org.springframework.web.server.ResponseStatusException;
  *
  * <p>状态机：草稿 → 待审核 → 已发布 → 已下架；待审核可撤回回草稿，审核不通过回草稿并留原因。
  * 发布切换在单个事务内完成，且发布前先做检索入库，入库失败整体回滚（ST-K09）。
- * 本阶段用请求头模拟编辑员/审核员身份，等 A 的登录与角色接入后替换来源。
+ * 工作人员同时具备编写与审核能力，但“提交人/编写人不能审核自己的条目”，审核必须由另一位工作人员完成（BR-06）。
+ * 本阶段用请求头模拟工作人员身份，等 A 的登录与角色接入后替换来源。
  */
 @Service
 public class KnowledgeAdminService {
@@ -34,13 +35,19 @@ public class KnowledgeAdminService {
     private static final List<String> CATEGORIES = List.of("校园卡", "教务", "后勤", "学生事务", "其他");
     private static final String ROW_SQL = """
         SELECT v.id, v.item_id, i.code, i.title, i.category, i.owner, v.version_no, v.status, v.body,
-               v.applicability, v.source_title, v.valid_from, v.valid_to, v.updated_at
+               v.applicability, v.source_title, v.valid_from, v.valid_to, v.updated_at,
+               (SELECT r.actor FROM knowledge_review r
+                 WHERE r.version_id = v.id AND r.action = '提交审核'
+                 ORDER BY r.id DESC LIMIT 1) AS submitter
           FROM knowledge_version v JOIN knowledge_item i ON i.id = v.item_id
         """;
 
     public record Actor(String user, String role) {
-        boolean reviewer() { return "REVIEWER".equals(role) || "ADMIN".equals(role); }
-        boolean editor() { return "EDITOR".equals(role) || "REVIEWER".equals(role) || "ADMIN".equals(role); }
+        private static final java.util.Set<String> STAFF_ROLES =
+            java.util.Set.of("STAFF", "EDITOR", "REVIEWER", "ADMIN");
+
+        /** 工作人员：既可以编写条目，也可以审核别人的条目。 */
+        boolean staff() { return STAFF_ROLES.contains(role); }
     }
 
     public record DraftForm(String title, String category, String body, String applicability,
@@ -49,14 +56,15 @@ public class KnowledgeAdminService {
     public record VersionView(String versionId, String itemId, String code, String title, String category,
                               String versionNo, String status, String body, String applicability,
                               String sourceTitle, LocalDate validFrom, LocalDate validTo, String owner,
-                              LocalDateTime updatedAt) {}
+                              String submitter, LocalDateTime updatedAt) {}
 
     public record ReviewView(long id, String versionId, String title, String action, String actor,
                              String role, String note, LocalDateTime createdAt) {}
 
     private record Row(String id, String itemId, String code, String title, String category, String owner,
                        String versionNo, String status, String body, String applicability,
-                       String sourceTitle, LocalDate validFrom, LocalDate validTo, LocalDateTime updatedAt) {}
+                       String sourceTitle, LocalDate validFrom, LocalDate validTo, String submitter,
+                       LocalDateTime updatedAt) {}
 
     private final JdbcTemplate db;
     private final RagGateway rag;
@@ -94,7 +102,7 @@ public class KnowledgeAdminService {
 
     @Transactional
     public VersionView create(Actor actor, DraftForm form) {
-        requireRole(actor.editor(), "只有编辑员可以新建知识条目");
+        requireRole(actor.staff(), "只有工作人员可以新建知识条目");
         DraftForm clean = validate(form);
         String itemId = "k-" + UUID.randomUUID().toString().substring(0, 8);
         String versionId = "v-" + UUID.randomUUID().toString().substring(0, 8);
@@ -114,7 +122,7 @@ public class KnowledgeAdminService {
     /** 草稿可编辑；待审核/已发布不能直接改，避免绕过审核（BR-06）。 */
     @Transactional
     public VersionView update(Actor actor, String versionId, DraftForm form) {
-        requireRole(actor.editor(), "只有编辑员可以修改知识条目");
+        requireRole(actor.staff(), "只有工作人员可以修改知识条目");
         Row row = lock(versionId);
         if (!DRAFT.equals(row.status()) && !OFFLINE.equals(row.status())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "只有草稿或已下架的版本可以修改");
@@ -132,7 +140,7 @@ public class KnowledgeAdminService {
 
     @Transactional
     public VersionView submit(Actor actor, String versionId) {
-        requireRole(actor.editor(), "只有编辑员可以提交审核");
+        requireRole(actor.staff(), "只有工作人员可以提交审核");
         Row row = lock(versionId);
         if (!DRAFT.equals(row.status())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "只有草稿可以提交审核");
@@ -144,7 +152,7 @@ public class KnowledgeAdminService {
 
     @Transactional
     public VersionView withdraw(Actor actor, String versionId) {
-        requireRole(actor.editor(), "只有编辑员可以撤回");
+        requireRole(actor.staff(), "只有工作人员可以撤回");
         Row row = lock(versionId);
         if (!PENDING.equals(row.status())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "只有待审核的版本可以撤回");
@@ -158,13 +166,14 @@ public class KnowledgeAdminService {
 
     @Transactional
     public VersionView approve(Actor actor, String versionId) {
-        requireRole(actor.reviewer(), "只有审核员可以审批");
+        requireRole(actor.staff(), "只有工作人员可以审批");
         Row row = lock(versionId);
         if (!PENDING.equals(row.status())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "只有待审核的版本可以审批");
         }
-        if (actor.user().equals(row.owner())) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "编辑与批准必须分离，不能审核自己提交的条目");
+        if (actor.user().equals(row.owner()) || actor.user().equals(row.submitter())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                "不能审核自己编写或提交的条目，请由另一位工作人员审核");
         }
         if (row.validTo() != null && row.validTo().isBefore(LocalDate.now())) {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "有效期已过期，不能发布");
@@ -188,10 +197,14 @@ public class KnowledgeAdminService {
 
     @Transactional
     public VersionView reject(Actor actor, String versionId, String reason) {
-        requireRole(actor.reviewer(), "只有审核员可以驳回");
+        requireRole(actor.staff(), "只有工作人员可以驳回");
         Row row = lock(versionId);
         if (!PENDING.equals(row.status())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "只有待审核的版本可以驳回");
+        }
+        if (actor.user().equals(row.owner()) || actor.user().equals(row.submitter())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                "不能审核自己编写或提交的条目，请由另一位工作人员审核");
         }
         db.update("UPDATE knowledge_version SET status=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", DRAFT, versionId);
         record(versionId, "驳回", actor, reason == null || reason.isBlank() ? "未填写驳回原因" : reason.strip());
@@ -202,7 +215,7 @@ public class KnowledgeAdminService {
 
     @Transactional
     public VersionView offline(Actor actor, String versionId) {
-        requireRole(actor.reviewer(), "只有审核员可以下架");
+        requireRole(actor.staff(), "只有工作人员可以下架");
         Row row = lock(versionId);
         if (!PUBLISHED.equals(row.status())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "只有已发布的版本可以下架");
@@ -298,7 +311,7 @@ public class KnowledgeAdminService {
     private static VersionView view(Row row) {
         return new VersionView(row.id(), row.itemId(), row.code(), row.title(), row.category(), row.versionNo(),
             row.status(), row.body(), row.applicability(), row.sourceTitle(), row.validFrom(), row.validTo(),
-            row.owner(), row.updatedAt());
+            row.owner(), row.submitter(), row.updatedAt());
     }
 
     private static Row mapRow(java.sql.ResultSet row) throws java.sql.SQLException {
@@ -306,6 +319,7 @@ public class KnowledgeAdminService {
             row.getString("category"), row.getString("owner"), row.getString("version_no"), row.getString("status"),
             row.getString("body"), row.getString("applicability"), row.getString("source_title"),
             row.getObject("valid_from", LocalDate.class), row.getObject("valid_to", LocalDate.class),
+            row.getString("submitter"),
             row.getTimestamp("updated_at") == null ? null : row.getTimestamp("updated_at").toLocalDateTime());
     }
 

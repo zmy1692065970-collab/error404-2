@@ -1,0 +1,42 @@
+@startuml
+!pragma layout smetana
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 14
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam ArrowColor #45586C
+skinparam packageStyle rectangle
+skinparam roundcorner 8
+skinparam classAttributeIconSize 0
+skinparam wrapWidth 220
+skinparam maxMessageSize 60
+
+title CTX-01 系统上下文图\n关联 FR-01—FR-10；外部主体与系统交互
+left to right direction
+actor 学生 as Student
+actor 知识编辑员 as Editor
+actor 知识审核员 as Reviewer
+actor 人工客服 as Agent
+actor 系统管理员 as Admin
+rectangle "校园事务智能问答系统" as System #EAF2F8
+rectangle "身份服务\n测试账户或统一身份认证" as Identity #F4F6F7
+rectangle "业务资料提供方\n办事指南、通知与模拟资料" as Sources #F4F6F7
+rectangle "可选语言模型服务\n只接收必要、已过滤的上下文" as Model #F4F6F7
+Student --> System : 问题、条件、反馈、咨询单操作
+System --> Student : 带引用的指引、降级说明、本人进度
+Editor --> System : 草稿、来源、审核申请
+Reviewer --> System : 退回、批准、下架
+Agent --> System : 受理、人工答复
+System --> Agent : 授权部门咨询及用户同意的片段
+Admin --> System : 角色范围、配置、技术审计查询
+System --> Identity : 登录验证
+Identity --> System : 身份与有效性
+Sources --> System : 资料、版本、适用条件与修订说明
+System --> Model : 必要问题和可用证据
+Model --> System : 候选答复或失败
+note bottom of System
+服务范围：事务咨询、办事指引和人工接续。
+个人查询、审批与缴费由原业务系统办理。
+end note
+
+@enduml

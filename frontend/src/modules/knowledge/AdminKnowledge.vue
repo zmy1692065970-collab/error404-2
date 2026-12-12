@@ -5,11 +5,11 @@ import { admin, adminLogin, categories } from './module.js'
 const emit = defineEmits(['close'])
 const saved = localStorage.getItem('k-admin-session')
 const session = ref(saved ? JSON.parse(saved) : null)
-const identity = computed(() => session.value || { user: '', role: 'EDITOR' })
-const roleName = { EDITOR: '编辑员', REVIEWER: '审核员' }
+const identity = computed(() => session.value || { user: '', role: 'STAFF' })
+const roleName = { STAFF: '工作人员', EDITOR: '工作人员', REVIEWER: '工作人员', ADMIN: '工作人员' }
 const ACCOUNTS = [
-  { username: 'editor01', password: 'editor123', name: '林编辑', role: 'EDITOR' },
-  { username: 'reviewer01', password: 'reviewer123', name: '王审核', role: 'REVIEWER' }
+  { username: 'staff01', password: 'staff123', name: '林编辑', role: 'STAFF' },
+  { username: 'staff02', password: 'staff123', name: '王审核', role: 'STAFF' }
 ]
 const loginName = ref('')
 const loginPass = ref('')
@@ -143,7 +143,7 @@ async function save() {
 
 function act(item, name) {
   const success = {
-    submit: '已提交审核，切换为审核员即可审批。',
+    submit: '已提交审核，等另一位同事审核通过后生效。',
     withdraw: '已撤回，版本回到草稿。',
     approve: '已审核通过并发布，问答检索已同步。',
     offline: '已下架，检索中不再返回该条目。'
@@ -176,10 +176,15 @@ function expireNow() {
   })
 }
 
-function canSubmit(item) { return item.status === '草稿' && identity.value.role !== 'REVIEWER' || item.status === '草稿' }
-function canApprove(item) { return item.status === '待审核' && identity.value.role === 'REVIEWER' }
+function isMine(item) {
+  const me = identity.value.user
+  return item.submitter === me || (!item.submitter && item.owner === me)
+}
+function canSubmit(item) { return item.status === '草稿' }
+function canWithdraw(item) { return item.status === '待审核' && isMine(item) }
+function canApprove(item) { return item.status === '待审核' && !isMine(item) }
 function canEdit(item) { return item.status === '草稿' || item.status === '已下架' }
-const isReviewer = computed(() => identity.value.role === 'REVIEWER')
+const canOffline = (item) => item.status === '已发布'
 
 onMounted(() => { if (session.value) refresh() })
 </script>
@@ -188,11 +193,11 @@ onMounted(() => { if (session.value) refresh() })
   <div v-if="!session" class="login">
     <div class="login-card">
       <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>知识运营</div>
-      <h1>编辑员 / 审核员登录</h1>
-      <p class="login-hint">演示账号：编辑员负责新建与提交，审核员负责审批与下架。</p>
+      <h1>工作人员登录</h1>
+      <p class="login-hint">每位工作人员都能编写条目、也能审核条目的内容；自己编写的条目要由另一位同事审核。</p>
       <form @submit.prevent="signIn">
         <label for="k-user">账号</label>
-        <input id="k-user" v-model.trim="loginName" autocomplete="username" placeholder="例如 editor01">
+        <input id="k-user" v-model.trim="loginName" autocomplete="username" placeholder="例如 staff01">
         <label for="k-pass">密码</label>
         <input id="k-pass" v-model="loginPass" type="password" autocomplete="current-password" placeholder="请输入密码">
         <p v-if="loginError" class="login-error" role="alert">{{ loginError }}</p>
@@ -200,7 +205,7 @@ onMounted(() => { if (session.value) refresh() })
       </form>
       <div class="accounts">
         <button v-for="account in ACCOUNTS" :key="account.username" type="button" :disabled="signing" @click="fill(account)">
-          {{ roleName[account.role] }} {{ account.username }} / {{ account.password }}
+          {{ account.name }} {{ account.username }} / {{ account.password }}
         </button>
       </div>
       <button class="link back" type="button" @click="emit('close')">返回学生端</button>
@@ -216,7 +221,7 @@ onMounted(() => { if (session.value) refresh() })
       <div class="identity">
         <small>当前身份</small>
         <p class="who-line"><b>{{ identity.user }}</b> · {{ roleName[identity.role] }}</p>
-        <p class="hint">编辑与审批分离：审核自己提交的条目会被拒绝。</p>
+        <p class="hint">自己提交的条目需由另一位同事审核通过。</p>
         <button class="switch" :disabled="busy" @click="signOut">切换账号</button>
       </div>
       <div class="account"><button :disabled="busy" @click="emit('close')">返回学生端</button></div>
@@ -226,7 +231,7 @@ onMounted(() => { if (session.value) refresh() })
       <div class="breadcrumb">知识运营 <span>/</span> {{ page }}</div>
       <div class="intro">
         <h1>{{ page === '条目' ? '知识条目' : '审核记录' }}</h1>
-        <p v-if="page === '条目'">草稿提交审核，审核员通过后立即生效，学生端问答马上能检索到。</p>
+        <p v-if="page === '条目'">草稿提交审核，另一位同事审核通过后立即生效，学生端问答马上能检索到。</p>
         <p v-else>每次新建、提交、驳回、发布和下架都在这里留痕。</p>
       </div>
 
@@ -257,15 +262,17 @@ onMounted(() => { if (session.value) refresh() })
             <div><dt>版本</dt><dd>{{ item.versionNo }}</dd></div>
             <div><dt>有效期</dt><dd>{{ item.validFrom }} → {{ item.validTo || '长期' }}</dd></div>
             <div><dt>编辑人</dt><dd>{{ item.owner || '—' }}</dd></div>
+            <div v-if="item.submitter"><dt>提交人</dt><dd>{{ item.submitter }}</dd></div>
             <div><dt>更新时间</dt><dd>{{ (item.updatedAt || '').replace('T', ' ').slice(0, 16) }}</dd></div>
           </dl>
           <footer class="kacts">
             <button v-if="canEdit(item)" class="ghost" :disabled="busy" @click="startEdit(item)">编辑</button>
-            <button v-if="item.status === '草稿'" class="primary sm" :disabled="busy" @click="act(item, 'submit')">提交审核</button>
-            <button v-if="item.status === '待审核'" class="ghost" :disabled="busy" @click="act(item, 'withdraw')">撤回</button>
+            <button v-if="canSubmit(item)" class="primary sm" :disabled="busy" @click="act(item, 'submit')">提交审核</button>
+            <button v-if="canWithdraw(item)" class="ghost" :disabled="busy" @click="act(item, 'withdraw')">撤回</button>
             <button v-if="canApprove(item)" class="primary sm" :disabled="busy" @click="act(item, 'approve')">通过并发布</button>
             <button v-if="canApprove(item)" class="ghost danger" :disabled="busy" @click="startReject(item)">驳回</button>
-            <button v-if="item.status === '已发布' && isReviewer" class="ghost" :disabled="busy" @click="act(item, 'offline')">下架</button>
+            <span v-if="item.status === '待审核' && isMine(item)" class="waiting">等待其他同事审核</span>
+            <button v-if="canOffline(item)" class="ghost" :disabled="busy" @click="act(item, 'offline')">下架</button>
           </footer>
         </article>
       </template>
@@ -374,7 +381,8 @@ onMounted(() => { if (session.value) refresh() })
 .kmeta dt { font-weight:600; color:#7b858c }
 .kmeta dd { margin:0 }
 .kmeta div { display:flex; gap:6px }
-.kacts { display:flex; gap:8px; flex-wrap:wrap; border-top:1px solid #ececea; padding-top:13px }
+.kacts { display:flex; gap:8px; flex-wrap:wrap; align-items:center; border-top:1px solid #ececea; padding-top:13px }
+.waiting { color:var(--muted); font-size:.82rem }
 .records { width:100%; border-collapse:collapse; background:#fff; border:1px solid var(--line); border-radius:10px; overflow:hidden; font-size:.86rem }
 .records th, .records td { text-align:left; padding:11px 14px; border-bottom:1px solid #ececea; vertical-align:top }
 .records th { background:#f4f2ec; color:#54606a; font-size:.78rem; letter-spacing:.04em }

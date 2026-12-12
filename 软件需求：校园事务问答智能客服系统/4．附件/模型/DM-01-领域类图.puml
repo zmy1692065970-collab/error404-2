@@ -1,0 +1,112 @@
+@startuml
+!pragma layout smetana
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 14
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam ArrowColor #45586C
+skinparam packageStyle rectangle
+skinparam roundcorner 8
+skinparam classAttributeIconSize 0
+skinparam wrapWidth 220
+skinparam maxMessageSize 60
+
+title DM-01 领域类图\n需求层业务对象与数量关系；FR-01—FR-10
+left to right direction
+package "身份与授权" {
+ class "用户\nUser" as User {
+  userId
+  accountStatus
+ }
+ class "角色授权\nRoleGrant" as Grant {
+  role
+  scopeType
+  scopeId
+ }
+}
+package "问答与反馈" {
+ class "会话\nConversation" as Conv {
+  conversationId
+  createdAt
+ }
+ class "问答记录\nQATurn" as Turn {
+  question / confirmedConditions
+  answer / resultType
+  answeredAt
+ }
+ class "回答引用\nAnswerCitation" as Citation {
+  citationId
+  sourceLocator
+ }
+ class "回答反馈\nFeedback" as Feedback {
+  rating
+  reason
+ }
+}
+package "知识与审核" {
+ class "知识条目\nKnowledgeItem" as Item {
+  itemId
+  category / ownerDepartment
+ }
+ class "知识版本\nKnowledgeVersion" as Version {
+  versionNo / content
+  scope / validFrom / validTo
+  status / editorId
+ }
+ class "资料来源\nSourceMaterial" as Source {
+  name / provider
+  revisionDate / locator
+  materialNature
+ }
+ class "审核记录\nReviewRecord" as Review {
+  reviewerId / decision
+  reason / evidence / time
+ }
+}
+package "人工咨询" {
+ class "部门\nDepartment" as Dept {
+  departmentId
+  name / enabled
+ }
+ class "人工咨询单\nServiceTicket" as Ticket {
+  ticketId / summary / sharedContent
+  status / handlerId
+ }
+ class "咨询事件\nTicketEvent" as Event {
+  type / actorId / time
+  beforeState / afterState / content
+ }
+}
+class "审计事件\nAuditEvent" as Audit {
+ actorId / action / objectId
+ result / time / requestId
+}
+User "1" -- "0..*" Grant : 拥有
+User "1" -- "0..*" Conv : 所属
+Conv "1" -- "0..*" Turn : 包含
+Turn "1" -- "0..*" Citation : 实际引用
+Citation "0..*" -- "1" Version : 指向具体版本
+Turn "1" -- "0..1" Feedback : 本人当前反馈
+Item "1" -- "1..*" Version : 持有版本
+Version "0..*" -- "0..*" Source : 依据
+Version "1" -- "0..*" Review : 审核轨迹
+User "1" -- "0..*" Ticket : 提交
+Dept "1" -- "0..*" Ticket : 承接
+Ticket "1" -- "1..*" Event : 事件轨迹
+Turn "0..*" -- "0..*" Ticket : 经同意共享的片段
+User "0..1" -- "0..*" Audit : 人员操作主体
+note bottom of Version
+每条目最多一个已发布版本。
+草稿可未填来源，发布版本至少有一份来源。
+编辑人与审核人引用 User，且不得自审。
+end note
+note bottom of Ticket
+处理人引用 User：受理前为 0，受理后为 1。
+选中片段保存为快照，按咨询单策略管理。
+end note
+note bottom of Audit
+系统自动操作使用明确的系统服务主体标识。
+审计按对象编号及类型关联知识、授权或咨询单。
+end note
+
+@enduml

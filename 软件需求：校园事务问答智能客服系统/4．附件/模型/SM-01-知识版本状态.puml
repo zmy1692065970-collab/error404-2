@@ -1,0 +1,40 @@
+@startuml
+!pragma layout smetana
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 14
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam ArrowColor #45586C
+skinparam packageStyle rectangle
+skinparam roundcorner 8
+skinparam classAttributeIconSize 0
+skinparam wrapWidth 220
+skinparam maxMessageSize 60
+
+title SM-01 单个知识版本状态图\n关联 UC-06、UC-07；FR-08、FR-09
+hide empty description
+state "草稿" as Draft
+state "待审核" as Pending
+state "已发布" as Published
+state "已下架" as Offline
+[*] --> Draft : ST-K01 编辑员新建
+Draft --> Pending : ST-K02 编辑员提交\n[来源与字段完整]
+Pending --> Draft : ST-K03 审核员退回并给理由
+Pending --> Draft : ST-K04 编辑员撤回\n[未发生并发批准]
+Pending --> Published : ST-K05 审核员批准\n[非自审、当前有效、准备与保存成功]
+Published --> Offline : ST-K05 同条目新版发布\n[新旧版本整体切换]
+Published --> Offline : ST-K06 审核员主动下架
+Published --> Offline : ST-K07 系统检查到期
+Offline --> [*]
+note bottom of Pending
+ST-K08：越权、自审或条件不满足，拒绝，状态保持。
+ST-K09：发布准备或保存失败，状态保持，旧版不变。
+以上属于拒绝/失败记录，不画作成功转换。
+end note
+note bottom of Published
+更新内容须创建新草稿版本，不直接修改本版本。
+到期任务延迟不影响有效期过滤。
+ST-K05 的两条边涉及新版本与旧版本。
+end note
+
+@enduml

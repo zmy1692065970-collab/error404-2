@@ -1,0 +1,76 @@
+@startuml
+!pragma layout smetana
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 14
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam ArrowColor #45586C
+skinparam packageStyle rectangle
+skinparam roundcorner 8
+skinparam classAttributeIconSize 0
+skinparam wrapWidth 220
+skinparam maxMessageSize 60
+
+title AD-01 问答与人工咨询活动\n关联 UC-02、UC-04；FR-01—FR-06
+|学生|
+start
+:输入问题;
+|系统|
+if (登录有效？) then (是)
+else (否)
+ :提示重新登录;
+ stop
+endif
+if (问题属于首期服务范围？) then (是)
+ while (影响答案的条件不足\n且学生愿意补充？) is (是)
+  :提出具体澄清问题;
+  |学生|
+  :补充或更正条件;
+  |系统|
+  :更新已确认条件，替换旧条件;
+ endwhile (否)
+ if (必要条件已齐全？) then (是)
+  :筛选已发布、有效、可见且适用的资料;
+  if (依赖服务可用？) then (是)
+   if (证据充分且无冲突？) then (是)
+    :组织候选答复;
+    :输出前复查来源状态、有效期与内容依据;
+    if (复查通过？) then (是)
+     :展示指引、引用、版本和信息缺口;
+    else (否)
+     :重新检索或明确降级，提供人工咨询;
+    endif
+   else (否)
+    :说明无依据或资料冲突，提供人工咨询;
+   endif
+  else (否)
+   :展示仍有效的标准资料，或说明服务异常;
+   :提供可用的重试与人工咨询入口;
+  endif
+ else (否)
+  :说明条件不足，不给确定结论;
+ endif
+else (否)
+ :说明服务范围，提供已核实入口或人工咨询;
+endif
+:保存实际问答结果与引用;
+if (历史记录保存成功？) then (是)
+ :开放本轮历史与反馈;
+else (否)
+ :提示本轮记录未保存，提供重试;
+endif
+|学生|
+if (选择人工咨询？) then (是)
+ :确认摘要、目标部门与共享片段;
+ |系统|
+ if (校验及整体保存成功？) then (是)
+  :ST-T01 创建待受理咨询单;
+  :返回真实单号及本人查询入口;
+ else (否)
+  :提示未提交成功，不返回假单号;
+ endif
+else (否)
+endif
+stop
+
+@enduml

@@ -1,0 +1,42 @@
+@startuml
+!pragma layout smetana
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 14
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam ArrowColor #45586C
+skinparam packageStyle rectangle
+skinparam roundcorner 8
+skinparam classAttributeIconSize 0
+skinparam wrapWidth 220
+skinparam maxMessageSize 60
+
+title SM-02 单个人工咨询单状态图\n关联 UC-04、UC-05；FR-06、FR-07
+hide empty description
+state "待受理" as Waiting
+state "处理中" as Handling
+state "待用户确认" as Confirming
+state "已关闭" as Closed
+state "已撤销" as Cancelled
+[*] --> Waiting : ST-T01 学生确认提交\n[整体保存成功]
+Waiting --> Handling : ST-T02 授权部门客服受理\n[当前尚无处理人]
+Handling --> Confirming : ST-T03 当前处理人答复\n[答复及事件保存成功]
+Confirming --> Closed : ST-T04 本人确认解决
+Confirming --> Handling : ST-T05 本人说明未解决
+Waiting --> Cancelled : ST-T06 本人撤销
+Handling --> Cancelled : ST-T07 本人撤销
+Confirming --> Cancelled : ST-T08 本人撤销
+Closed --> [*]
+Cancelled --> [*]
+note bottom of Handling
+ST-T09：越权、状态不符或终态操作，拒绝，状态保持。
+ST-T10：重复同一提交请求，返回原单号，不重复建单。
+ST-T11：答复保存失败，保持处理中，不产生成功答复事件。
+并发失败请求不覆盖其他成功请求产生的最新状态。
+end note
+note bottom of Closed
+首期无自动关闭、终态重开或客服转派。
+新的问题另建咨询单。
+end note
+
+@enduml
