@@ -3,8 +3,17 @@ dist/
 target/
 *.log
 .env
+.env.local
 .idea/
 *.iml
 .vscode/
 .DS_Store
-/backend/data/
+
+# 演示数据库（H2 file 模式）
+backend/data/
+
+# rag 侧车（Python）
+rag/.venv/
+**/__pycache__/
+*.pyc
+rag/.pytest_cache/

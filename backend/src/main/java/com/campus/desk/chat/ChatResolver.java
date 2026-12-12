@@ -2,6 +2,7 @@ package com.campus.desk.chat;
 
 import com.campus.desk.knowledge.PublishedGuides;
 import com.campus.desk.knowledge.PublishedGuides.Evidence;
+import com.campus.desk.knowledge.SemanticFallback;
 import java.time.Instant;
 import java.util.List;
 import org.springframework.stereotype.Service;
@@ -10,8 +11,12 @@ import org.springframework.stereotype.Service;
 class ChatResolver {
     record Result(String kind, String answer, Evidence evidence, String contextQuestion) {}
     private final PublishedGuides guides;
+    private final SemanticFallback fallback;
 
-    ChatResolver(PublishedGuides guides) { this.guides = guides; }
+    ChatResolver(PublishedGuides guides, SemanticFallback fallback) {
+        this.guides = guides;
+        this.fallback = fallback;
+    }
 
     Result resolve(String text, String previousQuestion, Instant now) {
         String q = normalize(text);
@@ -28,7 +33,7 @@ class ChatResolver {
             q = q.replace(campus, "");
         }
         String topic = topic(q);
-        if (topic == null) return noEvidence();
+        if (topic == null) return withFallback(text);
         boolean needsCampus = topic.equals("CARD_DESK");
         String context = needsCampus ? (previousQuestion != null && (text.equals("东校区") || text.equals("西校区")) ? previousQuestion : text) : null;
         List<Evidence> available;
@@ -37,7 +42,7 @@ class ChatResolver {
         } catch (RuntimeException unavailable) {
             return message("UNAVAILABLE", "知识服务暂时无法读取资料。请稍后重试，或转人工咨询。");
         }
-        if (available.isEmpty()) return noEvidence();
+        if (available.isEmpty()) return withFallback(text);
         if (needsCampus && campus == null) {
             return new Result("CLARIFY", "两个演示校区的补办地点不同。请选择你需要咨询的校区。", null, context);
         }
@@ -63,6 +68,20 @@ class ChatResolver {
         if (q.matches("宿舍(设施坏了|维修)?(怎么|如何)(报修|申请)|宿舍(的)?(灯|水龙头|门锁|空调)坏了(怎么办|怎么报修)?")) return "REPAIR";
         if (q.matches("学生证(丢了|遗失了?|不见了)?(怎么办|怎么补办|如何补办)|(怎么|如何)补办学生证")) return "STUDENT_ID";
         return null;
+    }
+
+    /** 确定性规则没命中（或确有主题但无已发布资料）时，尝试本地模型的语义兜底。 */
+    private Result withFallback(String text) {
+        // 收费、时限、电话、个人结果这类细节必须来自权威渠道，示例知识库不含这些事实，
+        // 交给模型容易编造，因此语义兜底只接"怎么办/怎么办理"一类的流程问题。
+        if (asksForDetails(normalize(text))) return noEvidence();
+        return fallback.answer(text)
+                .map(evidence -> new Result("ANSWERED", evidence.body(), evidence, null))
+                .orElseGet(ChatResolver::noEvidence);
+    }
+
+    private static boolean asksForDetails(String q) {
+        return q.matches(".*(收费|费用|多少钱|价格|多久|几天|时限|截止|几点|电话|余额|成绩|审批结果|资格结果|进度|结果).*");
     }
 
     private static Result message(String kind, String text) { return new Result(kind, text, null, null); }

@@ -16,3 +16,26 @@ CREATE TABLE IF NOT EXISTS student_account (
     id VARCHAR(36) PRIMARY KEY, username VARCHAR(24) NOT NULL UNIQUE,
     password_hash VARCHAR(256) NOT NULL
 );
+
+-- 知识条目与版本（C 的领域表；审核流 K01~K07 后续在此基础上扩展）
+CREATE TABLE IF NOT EXISTS knowledge_item (
+    id VARCHAR(64) PRIMARY KEY,
+    code VARCHAR(64) NOT NULL UNIQUE,
+    title VARCHAR(200) NOT NULL,
+    category VARCHAR(64) NOT NULL,
+    owner VARCHAR(64),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS knowledge_version (
+    id VARCHAR(64) PRIMARY KEY,
+    item_id VARCHAR(64) NOT NULL REFERENCES knowledge_item(id),
+    version_no VARCHAR(32) NOT NULL,
+    status VARCHAR(24) NOT NULL,
+    body CLOB NOT NULL,
+    applicability VARCHAR(500),
+    source_title VARCHAR(200),
+    valid_from DATE NOT NULL,
+    valid_to DATE,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
