@@ -61,10 +61,15 @@ uv run rag              # 等价于 uvicorn rag.main:app --host 127.0.0.1 --port
 
 1. backend 启动时 `RagBootstrap` 把知识版本（`knowledge_version`）逐条推给 `/ingest`；
    审核发布后的增量同步是后续阶段（K01~K07）的工作。
-2. 学生提问 → backend 调 `/search` 拿候选切片 → 用 Java 侧的有效期/发布状态再过滤一遍
-   → 有效证据才调 `/answer` 生成 → 返回 `answer / source / citations / mode`。
-3. 全链路降级：向量库或 Ollama 不可用 → `/search` 503 → backend 落到演示指南（`mode=demo`）
-   或模板（`mode=template`），完全无可用资料时 `mode=none`，HTTP 始终 200，不编造引用。
+2. 学生提问先走 `ChatResolver` 的确定性规则（挂失、在读证明、报修等主题直接命中演示指南）；
+   **只有规则没命中主题、或主题下没有已发布资料时**才进入语义兜底 `RagSemanticFallback`：
+   调 `/search` 拿候选切片 → 按 `RAG_MIN_SCORE` 过滤 → 调 `/answer` 生成 → 包装成
+   `Evidence("知识库 · <条目标题>", "v1.0", "各校区学生", 正文带 [n])`，返回
+   `kind=ANSWERED` + `source` + `evidence`（前端展示"查看依据"）。
+3. 收费、时限、电话、余额、审批进度这类事实示例知识库不具备，`ChatResolver.asksForDetails`
+   直接判 `NO_EVIDENCE`，不交给模型，避免编造。
+4. 全链路降级：向量库或 Ollama 不可用 → `/search` 503 / 连接失败 → 语义兜底返回空 →
+   `kind=NO_EVIDENCE`（不崩、不编造）；确定性规则的主题不受影响。HTTP 始终 200。
 
 ## 表结构
 
