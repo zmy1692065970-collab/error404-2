@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import { api } from './module.js'
 
 defineProps({ message: String })
-const emit = defineEmits(['login'])
+const emit = defineEmits(['login', 'admin'])
 const register = ref(false), username = ref(''), password = ref(''), confirm = ref('')
 const visible = ref(false), pending = ref(false), error = ref('')
 function changeMode() {
@@ -39,6 +39,7 @@ async function submit() {
       <p v-if="error || message" class="alert" role="alert">{{ error || message }}</p>
       <button class="primary auth-action" :disabled="pending">{{ pending ? '请稍候…' : register ? '注册并进入服务台' : '登录服务台' }}<span aria-hidden="true">→</span></button>
       <p class="switch">{{ register ? '已经有账号？' : '第一次使用？' }}<button type="button" class="link" :disabled="pending" @click="changeMode">{{ register ? '返回登录' : '注册学生账号' }}</button></p>
+      <p class="switch ops-link">知识运营与审核发布<button type="button" class="link" :disabled="pending" @click="emit('admin')">进入知识运营台</button></p>
     </form></section>
   </main>
 </template>

@@ -90,10 +90,13 @@ def search(req: SearchRequest) -> list[Hit]:
         "SELECT version_id, chunk_no, content, category, title, valid_from, valid_to, "
         "1 - (embedding <=> %s::vector) AS score FROM knowledge_chunk"
     )
+    # 有效期兜底：即使后台的到期下架任务还没跑，过期条目也不出现在检索结果里
+    filters = ["(valid_to IS NULL OR valid_to >= CURRENT_DATE)"]
     params: list = [vector]
     if req.category:
-        sql += " WHERE category = %s"
+        filters.append("category = %s")
         params.append(req.category)
+    sql += " WHERE " + " AND ".join(filters)
     sql += " ORDER BY embedding <=> %s::vector LIMIT %s"
     params.extend([vector, top_k])
 

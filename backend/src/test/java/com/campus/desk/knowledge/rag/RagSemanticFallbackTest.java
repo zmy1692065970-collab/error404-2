@@ -2,8 +2,13 @@ package com.campus.desk.knowledge.rag;
 
 import com.campus.desk.knowledge.KnowledgeVersion;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class RagSemanticFallbackTest {
     private static RagGateway gateway(boolean enabled, RagGateway.Hit[] hits, boolean answerFails) {
@@ -24,26 +29,40 @@ class RagSemanticFallbackTest {
         return new RagGateway.Hit("v-card-1", 0, "校园卡挂失与补卡", "先挂失再补办。", 0.78);
     }
 
+    private static JdbcTemplate db() {
+        return mock(JdbcTemplate.class);
+    }
+
     @Test void wrapsGeneratedAnswerAsEvidence() {
-        var fallback = new RagSemanticFallback(gateway(true, new RagGateway.Hit[] {hit()}, false));
+        var fallback = new RagSemanticFallback(gateway(true, new RagGateway.Hit[] {hit()}, false), db());
         var evidence = fallback.answer("校园卡不见了").orElseThrow();
         assertEquals("知识库 · 校园卡挂失与补卡", evidence.title());
         assertEquals("v1.0", evidence.version());
         assertEquals("生成的回答[1]", evidence.body());
     }
 
+    @Test void evidenceUsesVersionMetadataWhenPresent() {
+        JdbcTemplate db = mock(JdbcTemplate.class);
+        when(db.queryForList(anyString(), anyString())).thenReturn(
+            List.of(Map.of("VERSION_NO", "v2.1", "APPLICABILITY", "仅本科生")));
+        var fallback = new RagSemanticFallback(gateway(true, new RagGateway.Hit[] {hit()}, false), db);
+        var evidence = fallback.answer("校园卡不见了").orElseThrow();
+        assertEquals("v2.1", evidence.version());
+        assertEquals("仅本科生", evidence.scope());
+    }
+
     @Test void fallsBackToRetrievedTextWhenGenerationFails() {
-        var fallback = new RagSemanticFallback(gateway(true, new RagGateway.Hit[] {hit()}, true));
+        var fallback = new RagSemanticFallback(gateway(true, new RagGateway.Hit[] {hit()}, true), db());
         assertEquals("先挂失再补办。", fallback.answer("校园卡不见了").orElseThrow().body());
     }
 
     @Test void noHitsMeansNoEvidence() {
-        var fallback = new RagSemanticFallback(gateway(true, new RagGateway.Hit[0], false));
+        var fallback = new RagSemanticFallback(gateway(true, new RagGateway.Hit[0], false), db());
         assertTrue(fallback.answer("今天食堂吃什么").isEmpty());
     }
 
     @Test void disabledGatewayMeansNoEvidence() {
-        var fallback = new RagSemanticFallback(gateway(false, new RagGateway.Hit[] {hit()}, false));
+        var fallback = new RagSemanticFallback(gateway(false, new RagGateway.Hit[] {hit()}, false), db());
         assertTrue(fallback.answer("校园卡不见了").isEmpty());
     }
 }
