@@ -45,3 +45,16 @@
 
 - `StaffAuthController` 与 `StudentAccountController` 都用 `Pbkdf2PasswordEncoder.defaultsForSpringSecurity_v5_8()`。
 - `data.sql` 中 `staff123` 的哈希是一次性用同版本 encoder 生成的（`pbkdf2` 盐 + 哈希的十六进制串）；修改口令需重新生成同格式哈希，不能手写明文。
+
+## 9. 重写 App.vue 时漏掉 onMounted 导致一直“正在打开服务台…”
+
+- 现象：页面只显示“正在打开服务台…”，接口与代理都正常。
+- 根因：重写 `App.vue` 时漏掉 `onMounted(() => { window.addEventListener('session-expired', expired); restore() })`，`restore()` 从未执行，`pending` 一直是 `true`。
+- 修复：补回 `onMounted` / `onUnmounted` 监听；以后重写入口组件要先核对生命周期钩子是否保留。
+- 附带：`#/login` 深链接判断要放在 `setHash()` **之前**（否则先清掉 hash 再判断永远是首页）。
+
+## 10. 无头 Edge 截图与移动端宽度
+
+- `msedge --headless=new --window-size=390,844 --screenshot=...` 在 Windows 上有最小窗口宽度限制（实际 CSS 视口约 500px），截出来的 390px 图是“裁切”而不是真实 390 布局，会误以为页面横向溢出；
+- 用 `--force-device-scale-factor=2 --window-size=780,1688` 也不改变 CSS 视口（截图放大为 1560 物理像素），不能代替真实移动端视口；
+- 需要验证 390px 时请用 DevTools 设备模拟或 Playwright 的 `setViewportSize`。桌面 1440px 的首页与登录页截图已核对通过。

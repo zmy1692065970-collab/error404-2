@@ -51,15 +51,15 @@ const isAdmin = computed(() => props.identity?.role === 'ADMIN')
 
       <footer class="staff-actions">
         <button type="button" class="primary" @click="emit('logout')">退出登录</button>
-        <button type="button" class="staff-link" @click="emit('back')">返回登录页</button>
+        <button type="button" class="staff-link" @click="emit('back')">返回首页</button>
       </footer>
     </section>
   </main>
 </template>
 
 <style scoped>
-.staff-shell { min-height: 100svh; display: grid; place-items: center; padding: clamp(20px, 4vw, 60px); background: linear-gradient(160deg, #16283a 0%, #22405a 55%, #2c4a5c 100%); }
-.staff-card { width: min(100%, 560px); background: #fdfcf9; border-radius: 14px; padding: clamp(24px, 4vw, 40px); box-shadow: 0 30px 70px #08131c66; }
+.staff-shell { min-height: 100svh; display: grid; place-items: center; padding: clamp(20px, 4vw, 60px); background: linear-gradient(135deg, #eef4ff 0%, #f6f8fd 50%, #f1f6fb 100%); }
+.staff-card { width: min(100%, 560px); background: #fff; border: 1px solid #e3ebf7; border-radius: 16px; padding: clamp(24px, 4vw, 40px); box-shadow: 0 28px 70px #2b4a7a24; }
 .staff-head { display: flex; align-items: center; gap: 16px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
 .staff-avatar { width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; background: var(--navy); color: #e9b88c; font: 600 24px Georgia, serif; flex: none; }
 .staff-head h1 { font: 700 clamp(1.4rem, 2.4vw, 1.9rem)/1.3 var(--serif); }
