@@ -61,5 +61,6 @@ node node_modules/vite/bin/vite.js build
   - `PlatformAccessTest.departmentScopeIsCheckedPerRequest`：教务客服可过、后勤部门 403、未登录 401、学生 403；
   - `PlatformAccessTest.adminCanQueryAuditEventsAndOthersCannot`：仅管理员 200；
   - `KnowledgePipelineTest`：staff01（林编辑）提交后自审 403，staff02（王审核）审核通过；`audit_event` 有 `KNOWLEDGE_APPROVED` 与 `KNOWLEDGE_REVIEW/DENIED`。
-- 前端：`vite build` → `✓ built in 587ms`（dist 产出正常）。
+- 前端：`vite build` → `✓ built in 633ms`（dist 产出正常）。
+- 浏览器（无头 Edge + CDP 自动登录，1440px）：首页、登录页、学生在线问答、人工咨询、知识运营台（知识条目）、审核记录截图核对通过；颜色与首页/登录页统一为浅蓝白。
 - 真实服务冒烟（可选，`java -jar backend/target/campus-service-desk-0.1.0.jar --campus.rag.enabled=false --campus.rag.ingest-on-startup=false`）：`GET /api/v1/health` 200；`POST /api/v1/auth/staff/login` 返回 kind/role/departments；学生会话访问运营台 403；管理员会话查询审计 200。
