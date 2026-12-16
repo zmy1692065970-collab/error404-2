@@ -351,65 +351,68 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.identity { margin-top:auto; padding-top:18px; border-top:1px solid #ffffff29 }
-.identity small { display:block; color:#bbc8d1; font-size:.72rem; letter-spacing:.08em; margin-bottom:8px }
-.who-line { color:#eef2f4; font-size:.95rem; margin:0 }
+.identity { margin-top:auto; padding-top:18px; border-top:1px solid #e3ebf7 }
+.identity small { display:block; color:#7c8aa6; font-size:.72rem; letter-spacing:.08em; margin-bottom:8px }
+.who-line { color:#1c2b4a; font-size:.95rem; margin:0 }
 .who-line b { font-weight:650 }
-.switch { margin-top:10px; width:100%; border:1px solid #ffffff33; background:#ffffff10; color:#dce5e8; border-radius:5px; padding:7px 9px; font-size:.8rem }
-.switch:hover:enabled { background:#ffffff1f }
-.hint { margin-top:9px; color:#aebdc7; font-size:.72rem; line-height:1.5 }
-.login { min-height:100svh; display:grid; place-items:center; background:linear-gradient(160deg,#16283a,#22405a); padding:24px }
-.login-card { width:min(100%,420px); background:#fdfcf9; border-radius:12px; padding:clamp(22px,4vw,34px); box-shadow:0 30px 60px #08131c66 }
-.login-card .brand { color:var(--navy); margin-bottom:14px }
-.login-card h1 { font:700 1.55rem/1.3 var(--serif) }
-.login-hint { color:var(--muted); font-size:.85rem; margin:8px 0 6px; line-height:1.6 }
-.login-card label { display:block; font-size:.86rem; font-weight:600; margin:14px 0 5px }
-.login-card input { width:100%; border:1px solid #bac3c6; border-radius:5px; background:#fff; color:var(--ink); padding:9px 11px; font-size:.95rem }
+.switch { margin-top:10px; width:100%; border:1px solid #d5e0f2; background:#fff; color:#3b6ef5; border-radius:8px; padding:7px 9px; font-size:.8rem; font-weight:600 }
+.switch:hover:enabled { background:#f4f8ff; border-color:#9cb8f5 }
+.hint { margin-top:9px; color:#7c8aa6; font-size:.72rem; line-height:1.55 }
+.login { min-height:100svh; display:grid; place-items:center; background:linear-gradient(135deg,#eef4ff 0%,#f6f8fd 50%,#f1f6fb 100%); padding:24px }
+.login-card { width:min(100%,420px); background:#fff; border:1px solid #e3ebf7; border-radius:16px; padding:clamp(22px,4vw,34px); box-shadow:0 28px 70px #2b4a7a24 }
+.login-card .brand { color:#1c2b4a; margin-bottom:14px; border-bottom:0; padding:0 }
+.login-card .mark { color:#3b6ef5 }
+.login-card h1 { font:700 1.55rem/1.3 var(--serif); color:#16233f }
+.login-hint { color:var(--muted); font-size:.84rem; margin:8px 0 6px; line-height:1.65 }
+.login-card label { display:block; font-size:.85rem; font-weight:600; margin:14px 0 5px; color:#33446a }
+.login-card input { width:100%; border:1px solid #cfdaeb; border-radius:8px; background:#fbfcff; color:var(--ink); padding:10px 12px; font-size:.95rem }
+.login-card input:focus { outline:none; border-color:#6b95fb; background:#fff; box-shadow:0 0 0 3px #3b6ef524 }
 .primary.block { width:100%; margin-top:18px }
-.login-error { color:#983b28; font-size:.86rem; margin:10px 0 0 }
+.login-error { color:#b42318; background:#fdf3f2; border:1px solid #f3c2bc; border-radius:8px; padding:8px 11px; font-size:.84rem; margin:12px 0 0 }
 .accounts { display:flex; flex-direction:column; gap:6px; margin-top:16px }
-.accounts button { border:1px dashed #c3cbcd; background:#f7f5ef; color:#54606a; border-radius:6px; padding:8px; font-size:.8rem }
-.accounts button:hover:enabled { border-color:var(--navy); color:var(--ink) }
+.accounts button { border:1px dashed #d5e0f2; background:#f8fbff; color:#4a5f86; border-radius:8px; padding:8px; font-size:.8rem }
+.accounts button:hover:enabled { border-color:#9cb8f5; color:#1c2b4a; background:#f4f8ff }
 .back { margin-top:14px; width:100%; background:none; border:0; color:var(--muted); font-size:.85rem; text-decoration:underline }
 .toolbar { display:flex; flex-wrap:wrap; gap:14px; align-items:center; justify-content:space-between; margin:4px 0 20px }
 .chips { display:flex; gap:6px; flex-wrap:wrap }
-.chips button { border:1px solid var(--line); background:#fff; color:var(--muted); border-radius:999px; padding:6px 14px; font-size:.84rem }
-.chips button[aria-pressed="true"] { background:var(--navy); border-color:var(--navy); color:#fff }
+.chips button { border:1px solid #d5e0f2; background:#fff; color:#5c6a85; border-radius:999px; padding:6px 14px; font-size:.84rem }
+.chips button[aria-pressed="true"] { background:linear-gradient(135deg,#3b6ef5,#5b86f7); border-color:transparent; color:#fff; font-weight:600 }
 .tools { display:flex; gap:8px }
 .primary.sm { padding:7px 14px; font-size:.86rem }
-.ghost { border:1px solid #c3cbcd; background:#fff; color:var(--ink); border-radius:6px; padding:8px 14px; font-size:.86rem }
-.ghost:hover:enabled { border-color:var(--navy) }
-.ghost.danger { color:#983b28; border-color:#e0c3b8 }
-.notice { margin:0 0 14px; padding:10px 14px; border-left:3px solid #6b8f71; background:#eef3ec; color:#2f4a35; border-radius:0 6px 6px 0; font-size:.9rem }
-.krow { background:#fff; border:1px solid var(--line); border-radius:10px; padding:clamp(16px,2vw,24px); margin-bottom:14px }
+.ghost { border:1px solid #cfdaeb; background:#fff; color:#3c4f76; border-radius:8px; padding:8px 14px; font-size:.86rem }
+.ghost:hover:enabled { border-color:#7ea6f8; background:#f4f8ff; color:#1c2b4a }
+.ghost.danger { color:#b42318; border-color:#f3c2bc; background:#fdf6f5 }
+.notice { margin:0 0 14px; padding:10px 14px; border-left:3px solid #2bb673; background:#eef8f2; color:#1c6b4b; border-radius:0 10px 10px 0; font-size:.9rem }
+.krow { background:#fff; border:1px solid #e3ebf7; border-radius:16px; padding:clamp(16px,2vw,24px); margin-bottom:14px; box-shadow:0 8px 24px #2b4a7a0f }
 .khead { display:flex; align-items:center; gap:12px; flex-wrap:wrap }
-.khead h2 { font:650 1.18rem/1.4 var(--serif); letter-spacing:.01em }
-.code { font:600 .74rem/1 ui-monospace,Consolas,monospace; color:#795d42; background:#efe9dd; border-radius:4px; padding:5px 7px }
-.pill { font-size:.74rem; font-weight:650; border-radius:999px; padding:3px 10px; background:#ececea; color:#54606a; white-space:nowrap }
-.pill[data-status="待审核"] { background:#f6e8cd; color:#7a5517 }
-.pill[data-status="已发布"] { background:#dfeadd; color:#2f5a37 }
-.pill[data-status="已下架"] { background:#efe3df; color:#8a4a37 }
-.pill[data-status="驳回"] { background:#f3e0da; color:#8a3f2b }
-.pill[data-status="审核通过并发布"] { background:#dfeadd; color:#2f5a37 }
-.pill[data-status="提交审核"] { background:#f6e8cd; color:#7a5517 }
-.kbody { margin:10px 0 12px; color:#3d4a55; line-height:1.75; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden }
+.khead h2 { font:650 1.18rem/1.4 var(--serif); letter-spacing:.01em; color:#16233f }
+.code { font:600 .74rem/1 ui-monospace,Consolas,monospace; color:#3b6ef5; background:#e8efff; border-radius:5px; padding:5px 8px }
+.pill { font-size:.74rem; font-weight:650; border-radius:999px; padding:3px 10px; background:#eef2f9; color:#5c6a85; white-space:nowrap }
+.pill[data-status="待审核"] { background:#fff4e0; color:#9a6200 }
+.pill[data-status="已发布"] { background:#e6f6ee; color:#1c7c54 }
+.pill[data-status="已下架"] { background:#eef2f9; color:#5c6a85 }
+.pill[data-status="驳回"] { background:#fdecea; color:#b42318 }
+.pill[data-status="审核通过并发布"] { background:#e6f6ee; color:#1c7c54 }
+.pill[data-status="提交审核"] { background:#fff4e0; color:#9a6200 }
+.kbody { margin:10px 0 12px; color:#44557a; line-height:1.75; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden }
 .kmeta { display:flex; flex-wrap:wrap; gap:10px 26px; margin:0 0 14px; color:var(--muted); font-size:.8rem }
-.kmeta dt { font-weight:600; color:#7b858c }
+.kmeta dt { font-weight:600; color:#7c8aa6 }
 .kmeta dd { margin:0 }
 .kmeta div { display:flex; gap:6px }
-.kacts { display:flex; gap:8px; flex-wrap:wrap; align-items:center; border-top:1px solid #ececea; padding-top:13px }
+.kacts { display:flex; gap:8px; flex-wrap:wrap; align-items:center; border-top:1px solid #eef2f9; padding-top:13px }
 .waiting { color:var(--muted); font-size:.82rem }
-.records { width:100%; border-collapse:collapse; background:#fff; border:1px solid var(--line); border-radius:10px; overflow:hidden; font-size:.86rem }
-.records th, .records td { text-align:left; padding:11px 14px; border-bottom:1px solid #ececea; vertical-align:top }
-.records th { background:#f4f2ec; color:#54606a; font-size:.78rem; letter-spacing:.04em }
+.records { width:100%; border-collapse:collapse; background:#fff; border:1px solid #e3ebf7; border-radius:16px; overflow:hidden; font-size:.86rem; box-shadow:0 8px 24px #2b4a7a0f }
+.records th, .records td { text-align:left; padding:11px 14px; border-bottom:1px solid #eef2f9; vertical-align:top }
+.records th { background:#f4f8ff; color:#5c6a85; font-size:.78rem; letter-spacing:.04em }
 .records tr:last-child td { border-bottom:0 }
-.veil { position:fixed; inset:0; background:#1d344766; display:grid; place-items:center; padding:18px; z-index:20 }
-.sheet { width:min(100%,620px); max-height:92svh; overflow:auto; background:#fdfcf9; border-radius:12px; padding:clamp(20px,3vw,32px); box-shadow:0 30px 60px #10202c44 }
+.veil { position:fixed; inset:0; background:#16233f55; display:grid; place-items:center; padding:18px; z-index:20; backdrop-filter:blur(3px) }
+.sheet { width:min(100%,620px); max-height:92svh; overflow:auto; background:#fff; border:1px solid #e3ebf7; border-radius:16px; padding:clamp(20px,3vw,32px); box-shadow:0 28px 70px #16233f44 }
 .sheet.narrow { width:min(100%,460px) }
-.sheet h2 { font:700 1.5rem/1.3 var(--serif) }
+.sheet h2 { font:700 1.5rem/1.3 var(--serif); color:#16233f }
 .sheet-hint { color:var(--muted); font-size:.84rem; margin:6px 0 4px }
-.sheet label { display:block; font-size:.86rem; font-weight:600; margin:14px 0 5px }
-.sheet input, .sheet select, .sheet textarea { width:100%; border:1px solid #bac3c6; border-radius:5px; background:#fff; color:var(--ink); padding:9px 11px; font-size:.92rem }
+.sheet label { display:block; font-size:.86rem; font-weight:600; margin:14px 0 5px; color:#33446a }
+.sheet input, .sheet select, .sheet textarea { width:100%; border:1px solid #cfdaeb; border-radius:8px; background:#fbfcff; color:var(--ink); padding:9px 11px; font-size:.92rem }
+.sheet input:focus, .sheet select:focus, .sheet textarea:focus { outline:none; border-color:#6b95fb; background:#fff; box-shadow:0 0 0 3px #3b6ef524 }
 .sheet textarea { resize:vertical; line-height:1.7 }
 .pair { display:grid; grid-template-columns:1fr 1fr; gap:14px }
 .sheet-actions { display:flex; justify-content:flex-end; gap:10px; margin-top:20px }

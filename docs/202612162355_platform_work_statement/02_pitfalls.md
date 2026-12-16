@@ -58,3 +58,10 @@
 - `msedge --headless=new --window-size=390,844 --screenshot=...` 在 Windows 上有最小窗口宽度限制（实际 CSS 视口约 500px），截出来的 390px 图是“裁切”而不是真实 390 布局，会误以为页面横向溢出；
 - 用 `--force-device-scale-factor=2 --window-size=780,1688` 也不改变 CSS 视口（截图放大为 1560 物理像素），不能代替真实移动端视口；
 - 需要验证 390px 时请用 DevTools 设备模拟或 Playwright 的 `setViewportSize`。桌面 1440px 的首页与登录页截图已核对通过。
+
+## 11. `v-show` 加在多根节点组件上不起作用
+
+- 现象：切到「人工咨询」时，页面顶部仍显示「问答记录」的标题和“还没有问答记录”。
+- 根因：`StudentDesk.vue` 对 `<ChatPanel v-show="...">` 使用 `v-show`，而 `ChatPanel` 模板是多个根节点（fragment），`v-show` 无法作用于组件根元素（Vue 会忽略/告警）。
+- 修复：用一个外层 `<div v-show="page !== pages[2]">` 包住 `<ChatPanel>`（用 `v-if` 会丢问答状态，保留 `v-show` 以保留已提问内容）。
+- 教训：给第三方/自研组件套 `v-show` 前先确认它只有一个根元素；否则用包裹容器。

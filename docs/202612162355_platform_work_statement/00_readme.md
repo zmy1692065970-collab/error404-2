@@ -20,6 +20,7 @@
 | 请求标识 | 已完成 | `platform/PlatformRequestFilter.java`：`X-Request-Id` 透传 / 生成，写入响应头、错误体与审计 `request_id` | 无 |
 | 登录页更好看 + 工作人员入口 | 已完成 | `frontend/src/modules/platform/LoginPage.vue`（学生 / 工作人员页签、演示账号快速填入）、`StaffHome.vue` | 可按需再做视觉走查 |
 | 首页 + 登录入口 | 已完成（2026-12-17 补充） | `frontend/src/modules/platform/HomePage.vue`：顶部导航、右上角「登录」按钮，主视觉区（办理范围九宫格 + 示例回答卡片）、平台特性条、服务能力三卡片、四步流程；`App.vue` 未登录先显示首页，点登录才进入登录页；`#/login` 可直接打开登录页 | 无 |
+| 登录后页面统一浅色配色 | 已完成（2026-12-17 补充） | `src/style.css`（学生服务台侧栏/工作区/卡片/按钮/话题列表改为白底浅蓝、蓝色主按钮，橙色仅作“常见问题”强调线）；`chat/AnswerCard.vue`（引用块与反馈按钮）；`knowledge/AdminKnowledge.vue`（运营台登录、筛选、条目卡、审核记录表、弹层）；`platform/StaffHome.vue`（浅色）；顺带修复 `StudentDesk.vue` 中 `v-show` 加在碎片根组件上导致「人工咨询」页重复显示「问答记录」的问题（改为外层包裹） | 已用无头 Edge 自动登录并截图核对（学生在线问答、人工咨询、知识运营台、审核记录） |
 | 文档补充 | 已完成（本文件集） | 本目录 + `README.md` + `docs/本地复现教程.md` 更新 | — |
 
 ## ③ 硬性规则与项目约定（A 负责部分）

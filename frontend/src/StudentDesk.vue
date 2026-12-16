@@ -53,7 +53,7 @@ function submitTicket() {
     </aside>
     <main class="desk"><div class="breadcrumb">学生服务 <span>/</span> {{ page }}</div>
     <p v-if="error" role="alert" class="alert">{{ error }} <button v-if="page !== pages[0]" @click="navigate(page)">重新加载</button></p>
-    <ChatPanel v-show="page !== pages[2]" :page="page" @transfer="transfer" @navigate="navigate" @busy="chatBusy = $event" />
+    <div v-show="page !== pages[2]"><ChatPanel :page="page" @transfer="transfer" @navigate="navigate" @busy="chatBusy = $event" /></div>
     <template v-if="page === pages[2]"><div class="intro"><h1>人工咨询</h1><p>选择承接部门并留下问题，可在本页查看自己的咨询单。</p></div>
       <form class="ticket" @submit.prevent="submitTicket"><label for="dept">承接部门</label><select id="dept" v-model="department"><option v-for="t in topics" :key="t.name">{{ t.name }}</option></select>
         <label for="summary">问题描述</label><textarea id="summary" v-model="summary" maxlength="500" required placeholder="请描述需要协助的事项"></textarea>

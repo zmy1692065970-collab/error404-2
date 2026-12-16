@@ -32,8 +32,8 @@ const timeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeSt
 <style scoped>
 .meta,.choices,.citation { display:flex; align-items:baseline; flex-wrap:wrap; gap:8px 16px }
 .meta { justify-content:space-between; margin-bottom:10px }
-time,.choices span,dt { font-size:.83rem; color:#62717f }
-.citation { margin:16px 0; padding:12px 16px; background:#edf2f6; border-left:3px solid #507190 }
-.citation div { display:flex; align-items:baseline; gap:8px } dd { margin:0; font-size:.9rem }
-.choices { margin-top:12px; gap:8px }.choices button { border:1px solid #c7d1da; background:white; color:#223e54; border-radius:6px; padding:4px 10px }.choices button[aria-pressed=true] { background:#223e54; color:white }
+time,.choices span,dt { font-size:.83rem; color:#6b7c99 }
+.citation { margin:16px 0; padding:12px 16px; background:#f4f8ff; border-left:3px solid #3b6ef5; border-radius:0 10px 10px 0 }
+.citation div { display:flex; align-items:baseline; gap:8px } dd { margin:0; font-size:.9rem; color:#33446a }
+.choices { margin-top:12px; gap:8px }.choices button { border:1px solid #d5e0f2; background:#fff; color:#3c4f76; border-radius:999px; padding:4px 12px; font-size:.84rem }.choices button:hover:enabled { border-color:#7ea6f8; background:#f4f8ff }.choices button[aria-pressed=true] { background:linear-gradient(135deg,#3b6ef5,#5b86f7); border-color:transparent; color:#fff }
 </style>
