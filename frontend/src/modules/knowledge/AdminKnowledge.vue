@@ -1,12 +1,11 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { admin, adminLogin, categories } from './module.js'
+import { admin, categories } from './module.js'
 
-const emit = defineEmits(['close'])
-const saved = localStorage.getItem('k-admin-session')
-const session = ref(saved ? JSON.parse(saved) : null)
+const emit = defineEmits(['close', 'identity'])
+const session = ref(null)
 const identity = computed(() => session.value || { user: '', role: 'STAFF' })
-const roleName = { STAFF: '工作人员', EDITOR: '工作人员', REVIEWER: '工作人员', ADMIN: '工作人员' }
+const roleName = { STAFF: '知识维护' }
 const ACCOUNTS = [
   { username: 'staff01', password: 'staff123', name: '林编辑', role: 'STAFF' },
   { username: 'staff02', password: 'staff123', name: '王审核', role: 'STAFF' }
@@ -21,9 +20,14 @@ async function signIn() {
   if (!loginName.value.trim() || !loginPass.value) { loginError.value = '请填写账号和密码。'; return }
   signing.value = true
   try {
-    const me = await adminLogin(loginName.value.trim(), loginPass.value)
-    session.value = { user: me.name, role: me.role, username: me.username }
-    localStorage.setItem('k-admin-session', JSON.stringify(session.value))
+    const found = await admin.login(loginName.value.trim(), loginPass.value)
+    if (found.role !== 'STAFF') {
+      try { await admin.logout() } catch { /* 忽略 */ }
+      loginError.value = '当前账号不是知识维护工作人员，请使用 staff01 / staff02 登录。'
+      return
+    }
+    session.value = { user: found.name, role: found.role, username: found.username }
+    emit('identity', found)
     page.value = '条目'
     filter.value = '全部'
     error.value = ''; notice.value = ''
@@ -39,9 +43,11 @@ function fill(account) {
   loginPass.value = account.password
   loginError.value = ''
 }
-function signOut() {
+async function signOut() {
+  try { await admin.logout() } catch { /* 会话已失效也返回登录表单 */ }
   session.value = null
-  localStorage.removeItem('k-admin-session')
+  loginError.value = ''
+  error.value = ''; notice.value = ''
 }
 
 const page = ref('条目')
@@ -83,10 +89,10 @@ async function run(action, success) {
 }
 
 async function load() {
-  items.value = (await admin.list(identity.value, filter.value === '全部' ? null : filter.value)) || []
+  items.value = (await admin.list(filter.value === '全部' ? null : filter.value)) || []
 }
 async function loadReviews() {
-  reviews.value = (await admin.reviews(identity.value)) || []
+  reviews.value = (await admin.reviews()) || []
 }
 async function refresh() {
   await run(async () => { await load(); if (page.value === '审核记录') await loadReviews() })
@@ -129,8 +135,8 @@ async function save() {
   }
   try {
     const saved = form.value.versionId
-      ? await admin.update(identity.value, form.value.versionId, payload)
-      : await admin.create(identity.value, payload)
+      ? await admin.update(form.value.versionId, payload)
+      : await admin.create(payload)
     showForm.value = false
     notice.value = saved ? `已保存「${saved.title}」，当前状态：${saved.status}。` : '已保存。'
     await load()
@@ -149,7 +155,7 @@ function act(item, name) {
     offline: '已下架，检索中不再返回该条目。'
   }[name]
   run(async () => {
-    const updated = await admin[name === 'approve' ? 'approve' : name](identity.value, item.versionId)
+    const updated = await admin[name](item.versionId)
     notice.value = success + (updated ? `（${updated.status}）` : '')
     await load()
   })
@@ -162,7 +168,7 @@ async function confirmReject() {
   const item = rejectFor.value
   if (!item) return
   await run(async () => {
-    await admin.reject(identity.value, item.versionId, rejectReason.value.trim() || '未填写驳回原因')
+    await admin.reject(item.versionId, rejectReason.value.trim() || '未填写驳回原因')
     rejectFor.value = null
     notice.value = '已驳回，版本回到草稿待修改。'
     await load()
@@ -170,7 +176,7 @@ async function confirmReject() {
 }
 function expireNow() {
   run(async () => {
-    const result = await admin.expire(identity.value)
+    const result = await admin.expire()
     notice.value = `到期下架执行完成，处理 ${result.expired} 条。`
     await load()
   })
@@ -186,7 +192,17 @@ function canApprove(item) { return item.status === '待审核' && !isMine(item) 
 function canEdit(item) { return item.status === '草稿' || item.status === '已下架' }
 const canOffline = (item) => item.status === '已发布'
 
-onMounted(() => { if (session.value) refresh() })
+onMounted(async () => {
+  if (session.value) { refresh(); return }
+  try {
+    const current = await admin.current()
+    if (current.kind === 'STAFF' && current.role === 'STAFF') {
+      session.value = { user: current.name, role: current.role, username: current.username }
+      emit('identity', current)
+      await load()
+    }
+  } catch { /* 未登录：显示登录表单 */ }
+})
 </script>
 
 <template>
@@ -194,7 +210,7 @@ onMounted(() => { if (session.value) refresh() })
     <div class="login-card">
       <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>知识运营</div>
       <h1>工作人员登录</h1>
-      <p class="login-hint">每位工作人员都能编写条目、也能审核条目的内容；自己编写的条目要由另一位同事审核。</p>
+      <p class="login-hint">使用统一的工作人员账号（知识维护）；每位工作人员都能编写条目，也能审核别人的条目，自己编写或提交的条目要由另一位同事审核。</p>
       <form @submit.prevent="signIn">
         <label for="k-user">账号</label>
         <input id="k-user" v-model.trim="loginName" autocomplete="username" placeholder="例如 staff01">

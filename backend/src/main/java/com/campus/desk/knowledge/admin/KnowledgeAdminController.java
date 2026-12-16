@@ -4,7 +4,10 @@ import com.campus.desk.knowledge.admin.KnowledgeAdminService.Actor;
 import com.campus.desk.knowledge.admin.KnowledgeAdminService.DraftForm;
 import com.campus.desk.knowledge.admin.KnowledgeAdminService.ReviewView;
 import com.campus.desk.knowledge.admin.KnowledgeAdminService.VersionView;
-import jakarta.servlet.http.HttpServletRequest;
+import com.campus.desk.platform.AuditService;
+import com.campus.desk.platform.PlatformIdentity;
+import com.campus.desk.platform.PlatformSession;
+import jakarta.servlet.http.HttpSession;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
@@ -12,8 +15,11 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * 知识运营接口（K01~K07）。演示阶段用请求头 X-Admin-User / X-Admin-Role 区分编辑员与审核员，
- * 等 A 的登录与角色上线后改成从会话取身份即可。
+ * 知识运营接口（K01~K07）。
+ *
+ * <p>身份来自成员 A 的统一登录会话（{@code POST /api/v1/auth/staff/login}），
+ * 仅知识维护工作人员（STAFF）可进入；学生、人工客服与未登录请求会被拒绝并留下拒绝审计。
+ * 操作人显示名与角色写入审计事件与审核记录，用于编辑 / 审核分离判断。</p>
  */
 @RestController
 @RequestMapping("/api/v1/admin/knowledge")
@@ -22,20 +28,22 @@ class KnowledgeAdminController {
     record RejectForm(String reason) {}
 
     private final KnowledgeAdminService service;
+    private final AuditService audit;
 
-    KnowledgeAdminController(KnowledgeAdminService service) {
+    KnowledgeAdminController(KnowledgeAdminService service, AuditService audit) {
         this.service = service;
+        this.audit = audit;
     }
 
     @GetMapping
-    List<VersionView> list(@RequestParam(required = false) String status, HttpServletRequest request) {
-        actor(request);
+    List<VersionView> list(@RequestParam(required = false) String status, HttpSession session) {
+        actor(session);
         return service.list(status);
     }
 
     @GetMapping("/reviews")
-    List<ReviewView> reviews(HttpServletRequest request) {
-        actor(request);
+    List<ReviewView> reviews(HttpSession session) {
+        actor(session);
         return service.reviews();
     }
 
@@ -44,85 +52,61 @@ class KnowledgeAdminController {
         return Map.of("categories", List.of("校园卡", "教务", "后勤", "学生事务", "其他"));
     }
 
-    record LoginForm(String username, String password) {}
-
-    /** ADR-07 演示账户：两位工作人员都能编写与审核，但审核别人的条目；密码只用于演示环境。 */
-    private static final Map<String, String[]> ADMIN_ACCOUNTS = Map.of(
-            "staff01", new String[]{"staff123", "林编辑", "STAFF"},
-            "staff02", new String[]{"staff123", "王审核", "STAFF"});
-
-    @PostMapping("/login")
-    Map<String, Object> login(@RequestBody LoginForm form) {
-        String username = form.username() == null ? "" : form.username().trim();
-        String[] account = ADMIN_ACCOUNTS.get(username);
-        if (account == null || !account[0].equals(form.password())) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "账号或密码不正确");
-        }
-        return Map.of("username", username, "name", account[1], "role", account[2]);
-    }
-
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    VersionView create(@RequestBody DraftForm form, HttpServletRequest request) {
-        return service.create(actor(request), form);
+    VersionView create(@RequestBody DraftForm form, HttpSession session) {
+        return service.create(actor(session), form);
     }
 
     @PutMapping("/{versionId}")
-    VersionView update(@PathVariable String versionId, @RequestBody DraftForm form, HttpServletRequest request) {
-        return service.update(actor(request), versionId, form);
+    VersionView update(@PathVariable String versionId, @RequestBody DraftForm form, HttpSession session) {
+        return service.update(actor(session), versionId, form);
     }
 
     @PostMapping("/{versionId}/submit")
-    VersionView submit(@PathVariable String versionId, HttpServletRequest request) {
-        return service.submit(actor(request), versionId);
+    VersionView submit(@PathVariable String versionId, HttpSession session) {
+        return service.submit(actor(session), versionId);
     }
 
     @PostMapping("/{versionId}/withdraw")
-    VersionView withdraw(@PathVariable String versionId, HttpServletRequest request) {
-        return service.withdraw(actor(request), versionId);
+    VersionView withdraw(@PathVariable String versionId, HttpSession session) {
+        return service.withdraw(actor(session), versionId);
     }
 
     @PostMapping("/{versionId}/approve")
-    VersionView approve(@PathVariable String versionId, HttpServletRequest request) {
-        return service.approve(actor(request), versionId);
+    VersionView approve(@PathVariable String versionId, HttpSession session) {
+        return service.approve(actor(session), versionId);
     }
 
     @PostMapping("/{versionId}/reject")
     VersionView reject(@PathVariable String versionId, @RequestBody(required = false) RejectForm form,
-                       HttpServletRequest request) {
-        return service.reject(actor(request), versionId, form == null ? null : form.reason());
+                       HttpSession session) {
+        return service.reject(actor(session), versionId, form == null ? null : form.reason());
     }
 
     @PostMapping("/{versionId}/offline")
-    VersionView offline(@PathVariable String versionId, HttpServletRequest request) {
-        return service.offline(actor(request), versionId);
+    VersionView offline(@PathVariable String versionId, HttpSession session) {
+        return service.offline(actor(session), versionId);
     }
 
     /** 演示用：立即执行一次到期下架（正式版由定时任务触发）。 */
     @PostMapping("/expire")
-    Map<String, Object> expire() {
+    Map<String, Object> expire(HttpSession session) {
+        actor(session);
         return Map.of("expired", service.expireOverdue());
     }
 
-    private static Actor actor(HttpServletRequest request) {
-        String user = decode(request.getHeader("X-Admin-User"));
-        String role = request.getHeader("X-Admin-Role");
-        if (user == null || user.isBlank() || role == null || role.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,
-                "演示管理端需要 X-Admin-User 与 X-Admin-Role 请求头（EDITOR / REVIEWER）");
+    /** 从统一会话取当前操作人；角色不符返回 403 并记录拒绝审计。 */
+    private Actor actor(HttpSession session) {
+        PlatformIdentity current = PlatformSession.current(session);
+        if (current == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "请先登录工作人员账号");
         }
-        return new Actor(user.strip(), role.strip().toUpperCase());
-    }
-
-    /** 请求头按 ASCII 传输，中文操作人由前端 URL 编码；非法编码时按原文处理。 */
-    private static String decode(String value) {
-        if (value == null || !value.contains("%")) {
-            return value;
+        if (!current.knowledgeStaff()) {
+            audit.denied(current, AuditService.ACCESS_DENIED, "KNOWLEDGE_ADMIN", null,
+                    "当前身份不能访问知识运营台（角色 " + current.role() + "）");
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "只有知识维护工作人员可以访问知识运营台");
         }
-        try {
-            return java.net.URLDecoder.decode(value, java.nio.charset.StandardCharsets.UTF_8);
-        } catch (IllegalArgumentException e) {
-            return value;
-        }
+        return new Actor(current.displayName(), current.role());
     }
 }

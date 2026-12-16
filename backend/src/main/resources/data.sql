@@ -31,3 +31,25 @@ MERGE INTO knowledge_version (id, item_id, version_no, status, body, applicabili
     ('v-student-1', 'k-student', 'v1.0', '已发布',
      '先联系所在院系的学生事务窗口登记遗失情况，再核对补办材料、照片要求和领取方式。',
      '在校学生', '教学示例指南', DATE '2025-01-01', DATE '2030-12-31');
+
+-- 工作人员端演示账号（成员 A 平台与权限）：口令均为 staff123，仅用于本地演示。
+-- 口令哈希为 PBKDF2（spring-security-crypto，与 StaffAuthController 的校验器一致）。
+MERGE INTO staff_account (id, username, name, password_hash, role, departments, enabled) KEY (username) VALUES
+    ('st-staff01', 'staff01', '林编辑', '1bbc786a7b70c91676927c631d5410177c8007938fbb19182cbb4c9559ae8bff02fd3468b04f4def0443e39ba1e11508',
+     'STAFF', '', TRUE);
+
+MERGE INTO staff_account (id, username, name, password_hash, role, departments, enabled) KEY (username) VALUES
+    ('st-staff02', 'staff02', '王审核', '1bbc786a7b70c91676927c631d5410177c8007938fbb19182cbb4c9559ae8bff02fd3468b04f4def0443e39ba1e11508',
+     'STAFF', '', TRUE);
+
+MERGE INTO staff_account (id, username, name, password_hash, role, departments, enabled) KEY (username) VALUES
+    ('st-agent01', 'agent01', '客服·教务', '1bbc786a7b70c91676927c631d5410177c8007938fbb19182cbb4c9559ae8bff02fd3468b04f4def0443e39ba1e11508',
+     'AGENT', '教务', TRUE);
+
+MERGE INTO staff_account (id, username, name, password_hash, role, departments, enabled) KEY (username) VALUES
+    ('st-agent02', 'agent02', '客服·后勤', '1bbc786a7b70c91676927c631d5410177c8007938fbb19182cbb4c9559ae8bff02fd3468b04f4def0443e39ba1e11508',
+     'AGENT', '后勤', TRUE);
+
+MERGE INTO staff_account (id, username, name, password_hash, role, departments, enabled) KEY (username) VALUES
+    ('st-admin01', 'admin01', '系统管理员', '1bbc786a7b70c91676927c631d5410177c8007938fbb19182cbb4c9559ae8bff02fd3468b04f4def0443e39ba1e11508',
+     'ADMIN', '', TRUE);

@@ -3,6 +3,7 @@ package com.campus.desk.knowledge.admin;
 import com.campus.desk.knowledge.KnowledgeVersion;
 import com.campus.desk.knowledge.rag.RagGateway;
 import com.campus.desk.knowledge.rag.RagUnavailableException;
+import com.campus.desk.platform.AuditService;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -21,7 +22,8 @@ import org.springframework.web.server.ResponseStatusException;
  * <p>状态机：草稿 → 待审核 → 已发布 → 已下架；待审核可撤回回草稿，审核不通过回草稿并留原因。
  * 发布切换在单个事务内完成，且发布前先做检索入库，入库失败整体回滚（ST-K09）。
  * 工作人员同时具备编写与审核能力，但“提交人/编写人不能审核自己的条目”，审核必须由另一位工作人员完成（BR-06）。
- * 本阶段用请求头模拟工作人员身份，等 A 的登录与角色接入后替换来源。
+ * 操作人身份由成员 A 的登录会话提供（{@code /api/v1/auth/staff/login}）；每次关键状态变更与拒绝
+ * 在同事务内写入全局审计事件（BR-15）。
  */
 @Service
 public class KnowledgeAdminService {
@@ -44,7 +46,7 @@ public class KnowledgeAdminService {
 
     public record Actor(String user, String role) {
         private static final java.util.Set<String> STAFF_ROLES =
-            java.util.Set.of("STAFF", "EDITOR", "REVIEWER", "ADMIN");
+            java.util.Set.of("STAFF");
 
         /** 工作人员：既可以编写条目，也可以审核别人的条目。 */
         boolean staff() { return STAFF_ROLES.contains(role); }
@@ -68,10 +70,12 @@ public class KnowledgeAdminService {
 
     private final JdbcTemplate db;
     private final RagGateway rag;
+    private final AuditService audit;
 
-    KnowledgeAdminService(JdbcTemplate db, RagGateway rag) {
+    KnowledgeAdminService(JdbcTemplate db, RagGateway rag, AuditService audit) {
         this.db = db;
         this.rag = rag;
+        this.audit = audit;
     }
 
     // ---------- 查询 ----------
@@ -116,6 +120,8 @@ public class KnowledgeAdminService {
             """, versionId, itemId, "v1.0", DRAFT, clean.body(), clean.applicability(), clean.sourceTitle(),
             clean.validFrom(), clean.validTo());
         record(versionId, "新建", actor, null);
+        audit.recordBy(actor.user(), actor.role(), "KNOWLEDGE_CREATED", "KNOWLEDGE_VERSION", versionId,
+            AuditService.RESULT_SUCCESS, clean.title());
         return load(versionId);
     }
 
@@ -133,6 +139,8 @@ public class KnowledgeAdminService {
             DRAFT, clean.body(), clean.applicability(), clean.sourceTitle(), clean.validFrom(), clean.validTo(), versionId);
         db.update("UPDATE knowledge_item SET title=?, category=? WHERE id=?", clean.title(), clean.category(), row.itemId());
         record(versionId, "修改草稿", actor, null);
+        audit.recordBy(actor.user(), actor.role(), "KNOWLEDGE_DRAFT_UPDATED", "KNOWLEDGE_VERSION", versionId,
+            AuditService.RESULT_SUCCESS, clean.title());
         return load(versionId);
     }
 
@@ -147,6 +155,8 @@ public class KnowledgeAdminService {
         }
         db.update("UPDATE knowledge_version SET status=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", PENDING, versionId);
         record(versionId, "提交审核", actor, null);
+        audit.recordBy(actor.user(), actor.role(), "KNOWLEDGE_SUBMITTED", "KNOWLEDGE_VERSION", versionId,
+            AuditService.RESULT_SUCCESS, row.title());
         return load(versionId);
     }
 
@@ -159,6 +169,8 @@ public class KnowledgeAdminService {
         }
         db.update("UPDATE knowledge_version SET status=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", DRAFT, versionId);
         record(versionId, "撤回", actor, null);
+        audit.recordBy(actor.user(), actor.role(), "KNOWLEDGE_WITHDRAWN", "KNOWLEDGE_VERSION", versionId,
+            AuditService.RESULT_SUCCESS, row.title());
         return load(versionId);
     }
 
@@ -172,6 +184,8 @@ public class KnowledgeAdminService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "只有待审核的版本可以审批");
         }
         if (actor.user().equals(row.owner()) || actor.user().equals(row.submitter())) {
+            audit.deniedBy(actor.user(), actor.role(), "KNOWLEDGE_REVIEW", "KNOWLEDGE_VERSION", versionId,
+                "不能审核自己编写或提交的条目");
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                 "不能审核自己编写或提交的条目，请由另一位工作人员审核");
         }
@@ -190,6 +204,8 @@ public class KnowledgeAdminService {
             dropFromIndex(old);
         }
         record(versionId, "审核通过并发布", actor, null);
+        audit.recordBy(actor.user(), actor.role(), "KNOWLEDGE_APPROVED", "KNOWLEDGE_VERSION", versionId,
+            AuditService.RESULT_SUCCESS, row.title());
         return load(versionId);
     }
 
@@ -203,11 +219,16 @@ public class KnowledgeAdminService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "只有待审核的版本可以驳回");
         }
         if (actor.user().equals(row.owner()) || actor.user().equals(row.submitter())) {
+            audit.deniedBy(actor.user(), actor.role(), "KNOWLEDGE_REVIEW", "KNOWLEDGE_VERSION", versionId,
+                "不能驳回自己编写或提交的条目");
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                 "不能审核自己编写或提交的条目，请由另一位工作人员审核");
         }
         db.update("UPDATE knowledge_version SET status=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", DRAFT, versionId);
-        record(versionId, "驳回", actor, reason == null || reason.isBlank() ? "未填写驳回原因" : reason.strip());
+        String note = reason == null || reason.isBlank() ? "未填写驳回原因" : reason.strip();
+        record(versionId, "驳回", actor, note);
+        audit.recordBy(actor.user(), actor.role(), "KNOWLEDGE_REJECTED", "KNOWLEDGE_VERSION", versionId,
+            AuditService.RESULT_SUCCESS, note);
         return load(versionId);
     }
 
@@ -225,6 +246,8 @@ public class KnowledgeAdminService {
             row.itemId(), versionId);
         dropFromIndex(versionId);
         record(versionId, "下架", actor, null);
+        audit.recordBy(actor.user(), actor.role(), "KNOWLEDGE_OFFLINED", "KNOWLEDGE_VERSION", versionId,
+            AuditService.RESULT_SUCCESS, row.title());
         return load(versionId);
     }
 
@@ -243,6 +266,8 @@ public class KnowledgeAdminService {
             dropFromIndex(row.id());
             record(row.id(), "到期自动下架", new Actor("system", "SYSTEM"),
                 "有效期截止 " + row.validTo());
+            audit.recordBy("system", "SYSTEM", "KNOWLEDGE_EXPIRED", "KNOWLEDGE_VERSION", row.id(),
+                AuditService.RESULT_SUCCESS, "有效期截止 " + row.validTo());
         }
         if (!overdue.isEmpty()) {
             log.info("到期下架 {} 条", overdue.size());

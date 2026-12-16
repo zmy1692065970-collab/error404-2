@@ -27,7 +27,7 @@
 
 ## B. 与队友对齐（未开始）
 
-- 与 A：正式登录/会话替换 `X-Admin-User` / `X-Admin-Role` 模拟头；审计事件表与同事务写入口；工作人员角色枚举。
+- 与 A：~~正式登录/会话替换 `X-Admin-User` / `X-Admin-Role` 模拟头；审计事件表与同事务写入口；工作人员角色枚举。~~ ✅ 已接入（2026-12-16）：统一会话 `/api/v1/auth/staff/login`，角色 `STUDENT/AGENT/STAFF/ADMIN`，`audit_event` 全局审计（成功同事务、拒绝独立事务），运营台已改为会话身份；详见 `docs/202612162355_platform_work_statement/`。
 - 与 B：检索返回结构（`versionId/title/sourceTitle/validFrom/validTo/score`）与 `citations` 字段对齐；`resultType` 枚举。
 - 与 D：人工咨询相关材料（`source_materials`）与知识条目互链字段。
 

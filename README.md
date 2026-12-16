@@ -34,6 +34,27 @@
 
 四个模块共用一个后端进程。每个模块维护自己的数据写入，跨模块通过服务方法交换数据。第一轮可先约定身份、证据、工单提交的数据结构，再各自在模块分支实现，用一次联调串起“有效资料回答”和“无依据转人工”两个场景。
 
+## 账号与权限（成员 A：platform）
+
+登录与角色由 `backend/src/main/java/com/campus/desk/platform/` 统一提供，所有接口使用同一份 HttpSession 会话：
+
+- 学生：`POST /api/v1/auth/register | login`，`GET /api/v1/auth/me`，`POST /api/v1/auth/logout`；
+- 工作人员（人工客服 / 知识维护 / 系统管理员）：`POST /api/v1/auth/staff/login`，同一 `/api/v1/auth/me` 与 `/logout`；
+- `GET /api/v1/auth/me` 返回 `{kind, id, username, name, role, departments}`；`kind` 为 `STUDENT` 或 `STAFF`，`role` 为 `STUDENT / AGENT / STAFF / ADMIN`；
+- 知识运营台 `/api/v1/admin/knowledge/**` 只允许知识维护工作人员（`STAFF`），不再使用 `X-Admin-User / X-Admin-Role` 模拟请求头；
+- 客服按授权部门处理咨询单：后端调用 `PlatformSession.requireDepartment(session, 部门)`（授权部门写在 `staff_account.departments`）；
+- 审计：关键操作写入 `audit_event`（成功与业务同事务，登录失败 / 越权拒绝独立事务），管理员可查 `GET /api/v1/platform/audit-events?limit=50`；
+- 错误响应统一为 `{timestamp, status, code, error, message, requestId, retryable}`，响应头带 `X-Request-Id`。
+
+演示账号（仅本地演示，口令不用于生产；工作人员账号种子在 `backend/src/main/resources/data.sql`）：
+
+| 账号 | 口令 | 角色 | 说明 |
+| --- | --- | --- | --- |
+| `studemo1` | `pass1234` | 学生 | 启动时不存在才创建，也可在登录页自注册 |
+| `staff01` / `staff02` | `staff123` | 知识维护 | 林编辑 / 王审核；兼任编写与审核，自审仍被拒绝 |
+| `agent01` / `agent02` | `staff123` | 人工客服 | 授权部门：教务 / 后勤 |
+| `admin01` | `staff123` | 系统管理员 | 可查审计；不自动获得知识审核 / 咨询处理权限 |
+
 ## B 模块联调与演示
 
 1. 在在线问答输入“你好，请问我的饭卡不见了，该怎么办呀？”。回答卡片展示答复时间、示例来源、版本和适用范围。

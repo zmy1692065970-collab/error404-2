@@ -1,3 +1,5 @@
+import { staffLogin, logout, me } from '../platform/module.js'
+
 export const topics = [
   { name: '校园卡', question: '校园卡丢了怎么办？', mark: '卡' },
   { name: '教务', question: '怎么申请在读证明？', mark: '教' },
@@ -8,24 +10,18 @@ export const topics = [
 export const categories = ['校园卡', '教务', '后勤', '学生事务', '其他']
 
 /**
- * 知识运营接口。演示阶段身份走请求头（X-Admin-User / X-Admin-Role），
- * 等 A 的登录与角色上线后改成会话身份即可，前端调用方式不变。
+ * 知识运营接口（成员 C）。身份来自成员 A 的统一登录会话（cookie），
+ * 不再使用 X-Admin-User / X-Admin-Role 模拟请求头。
  */
-export async function adminApi(identity, path, { method = 'GET', body } = {}) {
+async function adminApi(path, { method = 'GET', body } = {}) {
+  const options = { method, cache: 'no-store', signal: AbortSignal.timeout(15000) }
+  if (body !== undefined) {
+    options.headers = { 'Content-Type': 'application/json' }
+    options.body = JSON.stringify(body)
+  }
   let res
   try {
-    res = await fetch('/api/v1/admin/knowledge' + path, {
-      method,
-      headers: {
-        'Content-Type': 'application/json',
-        // 请求头只能是 ASCII：中文操作人先 URL 编码，后端解码后落库
-        'X-Admin-User': encodeURIComponent(identity.user),
-        'X-Admin-Role': identity.role
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      cache: 'no-store',
-      signal: AbortSignal.timeout(15000)
-    })
+    res = await fetch('/api/v1/admin/knowledge' + path, options)
   } catch {
     const error = new Error('无法连接服务，请确认后端已启动。')
     error.status = 0
@@ -36,6 +32,7 @@ export async function adminApi(identity, path, { method = 'GET', body } = {}) {
     try { payload = await res.json() } catch { payload = null }
   }
   if (!res.ok) {
+    if (res.status === 401) window.dispatchEvent(new Event('session-expired'))
     const error = new Error((payload && payload.message) || '请求失败，请稍后重试。')
     error.status = res.status
     throw error
@@ -43,41 +40,19 @@ export async function adminApi(identity, path, { method = 'GET', body } = {}) {
   return payload
 }
 
-/** 演示后台账号登录：返回 { username, name, role }，前端据此设置操作人身份。 */
-export async function adminLogin(username, password) {
-  let res
-  try {
-    res = await fetch('/api/v1/admin/knowledge/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password }),
-      cache: 'no-store',
-      signal: AbortSignal.timeout(10000)
-    })
-  } catch {
-    const error = new Error('无法连接服务，请确认后端已启动。')
-    error.status = 0
-    throw error
-  }
-  let payload = null
-  try { payload = await res.json() } catch { payload = null }
-  if (!res.ok) {
-    const error = new Error((payload && payload.message) || '账号或密码不正确。')
-    error.status = res.status
-    throw error
-  }
-  return payload
-}
-
 export const admin = {
-  list: (identity, status) => adminApi(identity, status ? '?status=' + encodeURIComponent(status) : ''),
-  create: (identity, form) => adminApi(identity, '', { method: 'POST', body: form }),
-  update: (identity, id, form) => adminApi(identity, '/' + id, { method: 'PUT', body: form }),
-  submit: (identity, id) => adminApi(identity, '/' + id + '/submit', { method: 'POST' }),
-  withdraw: (identity, id) => adminApi(identity, '/' + id + '/withdraw', { method: 'POST' }),
-  approve: (identity, id) => adminApi(identity, '/' + id + '/approve', { method: 'POST' }),
-  reject: (identity, id, reason) => adminApi(identity, '/' + id + '/reject', { method: 'POST', body: { reason } }),
-  offline: (identity, id) => adminApi(identity, '/' + id + '/offline', { method: 'POST' }),
-  reviews: (identity) => adminApi(identity, '/reviews'),
-  expire: (identity) => adminApi(identity, '/expire', { method: 'POST' })
+  /** 统一工作人员登录：返回 { kind, id, username, name, role, departments } */
+  login: (username, password) => staffLogin(username, password),
+  logout: () => logout(),
+  current: () => me(),
+  list: (status) => adminApi(status ? '?status=' + encodeURIComponent(status) : ''),
+  create: (form) => adminApi('', { method: 'POST', body: form }),
+  update: (id, form) => adminApi('/' + id, { method: 'PUT', body: form }),
+  submit: (id) => adminApi('/' + id + '/submit', { method: 'POST' }),
+  withdraw: (id) => adminApi('/' + id + '/withdraw', { method: 'POST' }),
+  approve: (id) => adminApi('/' + id + '/approve', { method: 'POST' }),
+  reject: (id, reason) => adminApi('/' + id + '/reject', { method: 'POST', body: { reason } }),
+  offline: (id) => adminApi('/' + id + '/offline', { method: 'POST' }),
+  reviews: () => adminApi('/reviews'),
+  expire: () => adminApi('/expire', { method: 'POST' })
 }
