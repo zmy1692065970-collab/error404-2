@@ -1,10 +1,10 @@
 # 工作归档：平台与权限（成员 A）统一登录 / 角色 / 会话 / 审计
 
-归档时间 2026-12-17 00:30 / 快照负责人 成员A（DSH 会话）/ 项目 error404-2 · 分支 `feature/member-a-platform`（基于 main `910a621`）/ 复核状态：AI 未复核，事实以文件与命令为准
+归档时间 2026-12-17 00:40 / 快照负责人 成员A（DSH 会话）/ 项目 error404-2 · main（已推送到 origin/main）/ 复核状态：AI 未复核，事实以文件与命令为准
 
 ## ① 一句话现状
 
-成员 A 的登录、会话、角色与部门范围已接入团队现有工程（Spring Boot + JDBC + H2 + HttpSession），知识运营台从 `X-Admin-User / X-Admin-Role` 模拟请求头切换到统一会话身份；全局审计表与写入入口已建立，知识模块关键操作与越权拒绝都留痕。后端 `mvn test` **30 个用例全部通过**，前端 `vite build` 成功；首页（右上角登录）、浅色登录页、学生服务台、人工咨询、知识运营台、审核记录已统一浅蓝白配色，并用无头 Edge 自动登录截图核对。改动都在分支 `feature/member-a-platform` 上（3 个提交，基于 main `910a621`），可直接评审后合并。
+成员 A 的登录、会话、角色与部门范围已接入团队现有工程（Spring Boot + JDBC + H2 + HttpSession），知识运营台从 `X-Admin-User / X-Admin-Role` 模拟请求头切换到统一会话身份；全局审计表与写入入口已建立，知识模块关键操作与越权拒绝都留痕。后端 `mvn test` **30 个用例全部通过**，前端 `vite build` 成功；首页（右上角登录）、浅色登录页、学生服务台、人工咨询、知识运营台、审核记录已统一浅蓝白配色，并用无头 Edge 自动登录截图核对。改动已直接推送到 `main`（4 个提交，基于 `910a621`），组员 `git pull` 即可获得。
 
 ## ② 已完成
 
@@ -59,7 +59,7 @@
 
 ## ⑥ 给队友的同步（接口变更与协作）
 
-**分支**：`feature/member-a-platform`（基于 main `910a621`，3 个提交）。查看/评审：`git fetch origin feature/member-a-platform`、`git diff main..feature/member-a-platform`；合并到 main 后即可使用；如你想直接推送 main 也请先跑一遍后端 `mvn test`（30 用例）与前端 `vite build`。
+**分支**：改动已直接推送到 `main`（基于 `910a621`，4 个提交）。查看：`git pull origin main` 后 `git log --oneline -5`；本次改动集中在 `backend/src/main/java/com/campus/desk/platform/**`、`knowledge/admin/**`、`frontend/src/modules/platform/**`、`frontend/src/style.css`、`schema.sql`、`data.sql` 与 `docs/202612162355_platform_work_statement/**`。合并后请跑一遍后端 `mvn test`（30 用例）与前端 `vite build`。
 
 **给 C（知识）**
 - `KnowledgeAdminController` 不再读 `X-Admin-User / X-Admin-Role`，改用 HttpSession：`POST /api/v1/auth/staff/login`（staff01 / staff02，口令见下表）后带 cookie 调 `/api/v1/admin/knowledge/**`；未登录 401，非知识维护角色 403 并写 `ACCESS_DENIED` 审计。
