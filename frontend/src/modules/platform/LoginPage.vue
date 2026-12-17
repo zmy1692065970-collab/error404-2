@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import library from '../../assets/library.jpg'
-import { login, register, ssoLogin, staffLogin } from './module.js'
+import { login, register, staffLogin } from './module.js'
 
 defineProps({ message: String })
 const emit = defineEmits(['login', 'admin', 'home'])
@@ -9,7 +9,6 @@ const emit = defineEmits(['login', 'admin', 'home'])
 const tab = ref('student')
 const registerMode = ref(false)
 const username = ref(''), password = ref(''), confirm = ref('')
-const ticket = ref('')
 const visible = ref(false), pending = ref(false), error = ref('')
 
 const STUDENT_DEMO = { username: 'studemo1', password: 'pass1234', name: '学生演示账号', role: '学生' }
@@ -23,7 +22,6 @@ const STAFF_ACCOUNTS = [
 
 const heading = computed(() => {
   if (tab.value === 'staff') return { title: '工作人员登录', sub: '知识维护、人工客服与系统管理员共用入口，登录后按角色进入对应工作台。' }
-  if (tab.value === 'sso') return { title: '统一身份认证', sub: '输入统一身份认证票据登录；该能力需要管理员在服务端配置统一认证验证地址。' }
   return registerMode.value
     ? { title: '注册学生账号', sub: '创建本项目的账号，保存你的问答和咨询记录。' }
     : { title: '学生登录', sub: '登录后，查看办事指引和你的咨询记录。' }
@@ -31,7 +29,6 @@ const heading = computed(() => {
 const actionText = computed(() => {
   if (pending.value) return '请稍候…'
   if (tab.value === 'staff') return '登录工作台'
-  if (tab.value === 'sso') return '统一认证登录'
   return registerMode.value ? '注册并进入服务台' : '登录服务台'
 })
 
@@ -39,7 +36,7 @@ function switchTab(next) {
   if (tab.value === next) return
   tab.value = next
   registerMode.value = false
-  password.value = ''; confirm.value = ''; error.value = ''; visible.value = false; ticket.value = ''
+  password.value = ''; confirm.value = ''; error.value = ''; visible.value = false
 }
 function changeMode() {
   registerMode.value = !registerMode.value
@@ -54,7 +51,7 @@ function fill(account) {
 }
 function describeError(e) {
   if (e.status === 0) return '无法连接服务，请确认后端已启动。'
-  if (e.status === 503) return e.message || '统一身份认证服务暂不可用，请稍后重试。'
+  if (e.status === 503) return e.message || '服务暂时不可用，请稍后重试。'
   if (e.status === 401) return tab.value === 'staff' ? '账号或密码不正确，或账号已停用。' : '账号或密码不正确。'
   if (e.status === 409) return '这个账号已经注册，请直接登录或更换账号。'
   if (e.status === 403) return '当前身份不能执行该操作。'
@@ -66,13 +63,11 @@ async function submit() {
   if (registerMode.value && password.value !== confirm.value) { error.value = '两次输入的密码不一致。'; return }
   pending.value = true; error.value = ''
   try {
-    const identity = tab.value === 'sso'
-      ? await ssoLogin(ticket.value.trim())
-      : tab.value === 'staff'
-        ? await staffLogin(username.value.trim(), password.value)
-        : registerMode.value
-          ? await register(username.value.trim(), password.value)
-          : await login(username.value.trim(), password.value)
+    const identity = tab.value === 'staff'
+      ? await staffLogin(username.value.trim(), password.value)
+      : registerMode.value
+        ? await register(username.value.trim(), password.value)
+        : await login(username.value.trim(), password.value)
     emit('login', identity)
   } catch (e) {
     error.value = describeError(e)
@@ -115,7 +110,6 @@ async function submit() {
           <div class="role-tabs" role="tablist" aria-label="登录类型">
             <button type="button" role="tab" :aria-selected="tab === 'student'" :class="{ active: tab === 'student' }" @click="switchTab('student')">学生登录</button>
             <button type="button" role="tab" :aria-selected="tab === 'staff'" :class="{ active: tab === 'staff' }" @click="switchTab('staff')">工作人员登录</button>
-            <button type="button" role="tab" :aria-selected="tab === 'sso'" :class="{ active: tab === 'sso' }" @click="switchTab('sso')">统一认证</button>
           </div>
 
           <div class="auth-heading">
@@ -123,35 +117,28 @@ async function submit() {
             <p>{{ heading.sub }}</p>
           </div>
 
-          <template v-if="tab === 'sso'">
-            <label for="sso-ticket">统一身份认证票据</label>
-            <input id="sso-ticket" v-model="ticket" required autocomplete="off" spellcheck="false" maxlength="512" placeholder="粘贴统一身份认证票据">
-            <p class="sso-hint">该入口由管理员配置 <code>campus.sso.verify-url</code> 后启用；未配置时会明确提示不可用，不会默认放行。</p>
-          </template>
-          <template v-else>
-            <label for="username">{{ tab === 'staff' ? '工作人员账号' : '学生账号' }}</label>
+          <label for="username">{{ tab === 'staff' ? '工作人员账号' : '学生账号' }}</label>
+          <input
+            id="username" v-model="username" autocomplete="username" autocapitalize="none" spellcheck="false" required
+            :pattern="tab === 'student' && registerMode ? '[A-Za-z0-9_]{4,24}' : undefined"
+            maxlength="24"
+            :placeholder="tab === 'staff' ? '输入工作人员账号，例如 staff01' : registerMode ? '4–24 位字母、数字或下划线' : '输入学生账号'"
+          >
+
+          <label for="password">密码</label>
+          <div class="password-field">
             <input
-              id="username" v-model="username" autocomplete="username" autocapitalize="none" spellcheck="false" required
-              :pattern="tab === 'student' && registerMode ? '[A-Za-z0-9_]{4,24}' : undefined"
-              maxlength="24"
-              :placeholder="tab === 'staff' ? '输入工作人员账号，例如 staff01' : registerMode ? '4–24 位字母、数字或下划线' : '输入学生账号'"
+              id="password" v-model="password" :type="visible ? 'text' : 'password'"
+              :autocomplete="registerMode ? 'new-password' : 'current-password'" required
+              :minlength="tab === 'student' && registerMode ? 8 : 1" maxlength="128"
+              :placeholder="tab === 'student' && registerMode ? '至少 8 位字符' : '输入密码'"
             >
+            <button type="button" :aria-pressed="visible" @click="visible = !visible">{{ visible ? '隐藏' : '显示' }}</button>
+          </div>
 
-            <label for="password">密码</label>
-            <div class="password-field">
-              <input
-                id="password" v-model="password" :type="visible ? 'text' : 'password'"
-                :autocomplete="registerMode ? 'new-password' : 'current-password'" required
-                :minlength="tab === 'student' && registerMode ? 8 : 1" maxlength="128"
-                :placeholder="tab === 'student' && registerMode ? '至少 8 位字符' : '输入密码'"
-              >
-              <button type="button" :aria-pressed="visible" @click="visible = !visible">{{ visible ? '隐藏' : '显示' }}</button>
-            </div>
-
-            <template v-if="tab === 'student' && registerMode">
-              <label for="confirm">确认密码</label>
-              <input id="confirm" v-model="confirm" type="password" required autocomplete="new-password" placeholder="再次输入密码">
-            </template>
+          <template v-if="tab === 'student' && registerMode">
+            <label for="confirm">确认密码</label>
+            <input id="confirm" v-model="confirm" type="password" required autocomplete="new-password" placeholder="再次输入密码">
           </template>
 
           <p v-if="error || message" class="alert" role="alert">{{ error || message }}</p>
@@ -164,12 +151,12 @@ async function submit() {
             {{ registerMode ? '已经有账号？' : '第一次使用？' }}
             <button type="button" class="link" :disabled="pending" @click="changeMode">{{ registerMode ? '返回登录' : '注册学生账号' }}</button>
           </p>
-          <p v-else-if="tab === 'staff'" class="switch">
+          <p v-else class="switch">
             想以学生身份登录？
             <button type="button" class="link" :disabled="pending" @click="switchTab('student')">返回学生登录</button>
           </p>
 
-          <div v-if="tab !== 'sso'" class="demo-panel" aria-label="演示账号">
+          <div class="demo-panel" aria-label="演示账号">
             <p class="demo-title">演示账号（本地演示，口令仅用于合成数据）</p>
             <div v-if="tab === 'student'" class="demo-list">
               <button type="button" :disabled="pending" @click="fill(STUDENT_DEMO)">
@@ -251,8 +238,6 @@ async function submit() {
 .demo-list b { font-size: .8rem; font-weight: 650; color: #1c2b4a; }
 .demo-list span { font-size: .72rem; color: #7c8aa6; font-family: ui-monospace, Consolas, monospace; }
 .ops-link { border-top: 1px dashed #dce5f2; padding-top: 12px; margin-top: 14px; justify-content: space-between; }
-.sso-hint { margin: 10px 0 0; color: #6b7c99; font-size: .82rem; line-height: 1.7; }
-.sso-hint code { background: #eef3fc; border-radius: 4px; padding: 1px 6px; font-size: .78rem; }
 
 @media (max-width: 860px) {
   .login-shell { grid-template-columns: 1fr; }

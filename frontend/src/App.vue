@@ -81,12 +81,12 @@ onUnmounted(() => window.removeEventListener('session-expired', expired))
 <template>
   <p v-if="pending" class="loading" role="status">正在打开服务台…</p>
   <template v-else>
-    <HomePage v-if="view === 'home'" @login="openLogin" @admin="openAdmin" />
+    <HomePage v-if="view === 'home'" @login="openLogin" />
     <LoginPage v-else-if="view === 'login'" :message="message" @login="apply" @admin="openAdmin" @home="backHome" />
     <AdminKnowledge v-else-if="view === 'admin'" @identity="apply" @close="clearSession" />
     <AdminConsole v-else-if="view === 'console' && account" :identity="account" @logout="clearSession" @back="clearSession" />
     <StaffHome v-else-if="view === 'staff' && account" :identity="account" @logout="clearSession" @back="clearSession" />
     <StudentDesk v-else-if="account" :key="account.username" :student="account" @logout="apply(null)" />
-    <HomePage v-else @login="openLogin" @admin="openAdmin" />
+    <HomePage v-else @login="openLogin" />
   </template>
 </template>

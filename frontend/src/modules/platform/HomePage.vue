@@ -1,5 +1,5 @@
 <script setup>
-const emit = defineEmits(['login', 'admin'])
+const emit = defineEmits(['login'])
 
 const topics = [
   { name: '校园卡', desc: '挂失与补卡', mark: '卡', tone: 'blue' },
@@ -53,7 +53,6 @@ const steps = [
         <a href="#about">关于</a>
       </nav>
       <div class="nav-actions">
-        <button type="button" class="nav-ghost" @click="emit('admin')">工作人员入口</button>
         <button type="button" class="nav-login" @click="emit('login')">登录</button>
       </div>
     </header>
@@ -62,7 +61,7 @@ const steps = [
       <section class="hero">
         <div class="hero-copy">
           <p class="eyebrow">教学模拟 · 校园事务智能客服</p>
-          <h1>陪伴你办好每一件校园事务的<br><span>智能问答</span>与人工接续</h1>
+          <h1>有依据的<span>智能问答</span><br>把校园事务问明白</h1>
           <p class="lead">
             先查已审核发布的办事资料，再给出带来源与版本的指引；没有可靠依据就明确说明，并提供人工咨询入口。
           </p>
@@ -166,17 +165,15 @@ const steps = [
 .nav-links a { color: #44557a; text-decoration: none; font-size: .9rem; padding: 4px 0; }
 .nav-links a:hover { color: #3b6ef5; }
 .nav-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; }
-.nav-ghost { border: 1px solid #d5e0f2; background: #fff; color: #3c4f76; border-radius: 8px; padding: 7px 14px; font-size: .85rem; }
-.nav-ghost:hover { border-color: #9cb8f5; }
-.nav-login { border: 0; background: linear-gradient(135deg, #3b6ef5, #5b86f7); color: #fff; border-radius: 8px; padding: 8px 20px; font-size: .88rem; font-weight: 650; box-shadow: 0 8px 18px #3b6ef53d; }
+.nav-login { border: 0; background: linear-gradient(135deg, #3b6ef5, #5b86f7); color: #fff; border-radius: 8px; padding: 9px 24px; font-size: .9rem; font-weight: 650; box-shadow: 0 8px 18px #3b6ef53d; }
 .nav-login:hover { filter: brightness(1.05); }
 
 .hero { position: relative; display: grid; grid-template-columns: minmax(0, 1.06fr) minmax(0, .94fr); gap: clamp(28px, 4vw, 64px); align-items: center; padding: clamp(40px, 6vw, 88px) clamp(20px, 4vw, 56px) clamp(30px, 4vw, 56px); max-width: 1240px; margin: 0 auto; }
 .hero-copy, .hero-visual, .topic-tile, .service-card, .flow li { min-width: 0; }
-.eyebrow { display: inline-block; font-size: .78rem; letter-spacing: .08em; color: #3b6ef5; background: #e8efff; border: 1px solid #d3e1ff; border-radius: 999px; padding: 4px 12px; margin-bottom: 18px; }
-.hero-copy h1 { font: 700 clamp(1.9rem, 3.5vw, 3rem)/1.32 var(--serif); letter-spacing: .01em; color: #16233f; }
+.eyebrow { display: inline-block; font-size: .78rem; letter-spacing: .08em; color: #3b6ef5; background: #e8efff; border: 1px solid #d3e1ff; border-radius: 999px; padding: 5px 13px; margin-bottom: 18px; }
+.hero-copy h1 { font: 700 clamp(2rem, 3.15vw, 2.75rem)/1.32 var(--serif); letter-spacing: .025em; color: #16233f; margin-bottom: 4px; }
 .hero-copy h1 span { background: linear-gradient(90deg, #3b6ef5, #7b5cf0); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.lead { margin: 16px 0 22px; color: #55658a; font-size: .98rem; line-height: 1.8; max-width: 52ch; }
+.lead { margin: 16px 0 26px; color: #55658a; font-size: .96rem; line-height: 1.88; max-width: 34em; letter-spacing: .01em; }
 .topic-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 0 0 26px; }
 .topic-tile { display: flex; align-items: center; gap: 10px; background: #fff; border: 1px solid #e4ecf9; border-radius: 10px; padding: 10px 11px; box-shadow: 0 2px 8px #2b4a7a0d; }
 .tile-mark { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; font: 650 15px var(--serif); color: #fff; flex: none; }
@@ -258,11 +255,10 @@ const steps = [
 @media (max-width: 760px) {
   .nav-links { display: none; }
   .home-nav { gap: 12px; padding: 12px 16px; }
-  .nav-ghost { display: none; }
   .brand-text { font-size: .98rem; }
   .hero { padding-top: 34px; }
   .hero-copy h1 { font-size: 1.6rem; }
-  .lead { font-size: .92rem; }
+  .lead { font-size: .92rem; max-width: none; }
   .topic-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .topic-tile { padding: 8px 9px; gap: 8px; }
   .tile-text small { white-space: normal; }

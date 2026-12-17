@@ -58,7 +58,7 @@ node node_modules/vite/bin/vite.js build
 | 反馈项 | 处理结果 | 验证 |
 |---|---|---|
 | 移动端 390px 未验证 | 用无头 Edge + CDP `Emulation.setDeviceMetricsOverride(390×900, mobile)` 检查首页、登录页、学生在线问答、人工咨询、知识运营台、管理台审计/账号页：`scrollWidth == 390`，无页面级横向溢出；宽表格在自身容器内横向滚动 | 自动截图人工核对通过 |
-| 未接真实 SSO | 新增 `SsoVerifier` + `POST /api/v1/auth/sso/login`，配置 `CAMPUS_SSO_VERIFY_URL` 即可对接（票据无效 401、超时/5xx 503、未配置 503）；工作人员角色/部门仍以 `staff_account` 为准；登录页新增「统一认证」页签 | `SsoAuthTest` 3 用例（本地 HTTP 桩，含超时/5xx/无效票据） |
+| 未接真实 SSO | 新增 `SsoVerifier` + `POST /api/v1/auth/sso/login`，配置 `CAMPUS_SSO_VERIFY_URL` 即可对接（票据无效 401、超时/5xx 503、未配置 503）；工作人员角色/部门仍以 `staff_account` 为准；登录页保持「学生登录 / 工作人员登录」两个页签（接口可用但按用户要求不展示统一认证页签） | `SsoAuthTest` 3 用例（本地 HTTP 桩，含超时/5xx/无效票据） |
 | 角色/部门管理无接口无页面 | 新增 `GET/POST /api/v1/platform/staff`、`PUT /api/v1/platform/staff/{id}`、`GET /api/v1/platform/staff/meta` 与管理员控制台「账号与权限」页；`IdentityRefreshFilter` 每请求刷新身份，变更下一请求生效、停用立即 401；管理员不能停用/降级自己，至少保留一个启用管理员 | `PlatformAdminTest` 3 用例 + 真实服务冒烟 |
 | 管理员无独立页面 | 新增「系统管理」控制台 `AdminConsole.vue`：审计事件（结果/主体筛选、清理过期审计）与账号与权限管理；`admin01` 登录直接进入 | 无头 Edge 桌面与 390px 截图核对 |
 | 人工客服工单属于 D | 不越界实现；A 已提供客服账号、管理台可创建/调整部门、`PlatformSession.requireDepartment` 与占位工作台 | — |
