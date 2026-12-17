@@ -1,13 +1,13 @@
 -- 演示种子：4 条已发布知识（正文与教学示例指南一致）。
 -- 用 MERGE 保证同一 JVM 内多个 Spring 上下文重复初始化时幂等（H2 内存库 DB_CLOSE_DELAY=-1）。
 MERGE INTO knowledge_item (id, code, title, category, owner) KEY (id) VALUES
-    ('k-card', 'K-01', '校园卡挂失与补卡', '校园卡', '校园卡中心');
+    ('k-card', 'K-01', '校园卡挂失与补卡', '校园卡', '校园卡服务中心');
 
 MERGE INTO knowledge_item (id, code, title, category, owner) KEY (id) VALUES
     ('k-academic', 'K-02', '在读证明申请', '教务', '教务处');
 
 MERGE INTO knowledge_item (id, code, title, category, owner) KEY (id) VALUES
-    ('k-logistics', 'K-03', '宿舍设施报修', '后勤', '后勤保障');
+    ('k-logistics', 'K-03', '宿舍设施报修', '后勤', '后勤保障处');
 
 MERGE INTO knowledge_item (id, code, title, category, owner) KEY (id) VALUES
     ('k-student', 'K-04', '学生证补办', '学生事务', '学生事务中心');
@@ -43,12 +43,20 @@ MERGE INTO staff_account (id, username, name, password_hash, role, departments, 
      'STAFF', '', TRUE);
 
 MERGE INTO staff_account (id, username, name, password_hash, role, departments, enabled) KEY (username) VALUES
-    ('st-agent01', 'agent01', '客服·教务', '1bbc786a7b70c91676927c631d5410177c8007938fbb19182cbb4c9559ae8bff02fd3468b04f4def0443e39ba1e11508',
-     'AGENT', '教务', TRUE);
+    ('st-agent01', 'agent01', '客服·教务处', '1bbc786a7b70c91676927c631d5410177c8007938fbb19182cbb4c9559ae8bff02fd3468b04f4def0443e39ba1e11508',
+     'AGENT', '教务处', TRUE);
 
 MERGE INTO staff_account (id, username, name, password_hash, role, departments, enabled) KEY (username) VALUES
-    ('st-agent02', 'agent02', '客服·后勤', '1bbc786a7b70c91676927c631d5410177c8007938fbb19182cbb4c9559ae8bff02fd3468b04f4def0443e39ba1e11508',
-     'AGENT', '后勤', TRUE);
+    ('st-agent02', 'agent02', '客服·后勤保障处', '1bbc786a7b70c91676927c631d5410177c8007938fbb19182cbb4c9559ae8bff02fd3468b04f4def0443e39ba1e11508',
+     'AGENT', '后勤保障处', TRUE);
+
+MERGE INTO staff_account (id, username, name, password_hash, role, departments, enabled) KEY (username) VALUES
+    ('st-agent03', 'agent03', '客服·学生事务中心', '1bbc786a7b70c91676927c631d5410177c8007938fbb19182cbb4c9559ae8bff02fd3468b04f4def0443e39ba1e11508',
+     'AGENT', '学生事务中心', TRUE);
+
+MERGE INTO staff_account (id, username, name, password_hash, role, departments, enabled) KEY (username) VALUES
+    ('st-agent04', 'agent04', '客服·校园卡服务中心', '1bbc786a7b70c91676927c631d5410177c8007938fbb19182cbb4c9559ae8bff02fd3468b04f4def0443e39ba1e11508',
+     'AGENT', '校园卡服务中心', TRUE);
 
 MERGE INTO staff_account (id, username, name, password_hash, role, departments, enabled) KEY (username) VALUES
     ('st-admin01', 'admin01', '系统管理员', '1bbc786a7b70c91676927c631d5410177c8007938fbb19182cbb4c9559ae8bff02fd3468b04f4def0443e39ba1e11508',

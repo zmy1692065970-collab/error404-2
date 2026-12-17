@@ -55,11 +55,6 @@ function openLogin() {
   view.value = 'login'
   setHash('/login')
 }
-function openAdmin() {
-  message.value = ''
-  view.value = 'admin'
-  setHash('')
-}
 function backHome() {
   message.value = ''
   view.value = 'home'
@@ -82,7 +77,7 @@ onUnmounted(() => window.removeEventListener('session-expired', expired))
   <p v-if="pending" class="loading" role="status">正在打开服务台…</p>
   <template v-else>
     <HomePage v-if="view === 'home'" @login="openLogin" />
-    <LoginPage v-else-if="view === 'login'" :message="message" @login="apply" @admin="openAdmin" @home="backHome" />
+    <LoginPage v-else-if="view === 'login'" :message="message" @login="apply" @home="backHome" />
     <AdminKnowledge v-else-if="view === 'admin'" @identity="apply" @close="clearSession" />
     <AdminConsole v-else-if="view === 'console' && account" :identity="account" @logout="clearSession" @back="clearSession" />
     <StaffHome v-else-if="view === 'staff' && account" :identity="account" @logout="clearSession" @back="clearSession" />

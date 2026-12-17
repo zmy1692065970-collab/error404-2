@@ -49,6 +49,15 @@ function vote(item, value) {
     notice.value = '反馈已保存。'
   }, '未能保存反馈，请重试。')
 }
+function saveDetail(item, detail) {
+  return run(async () => {
+    await saveFeedback(item.id, item.feedback, detail)
+    for (const turn of [...turns.value, ...history.value]) {
+      if (turn.id === item.id) turn.feedbackDetail = detail || null
+    }
+    notice.value = '补充说明已保存。'
+  }, '未能保存补充说明，请重试。')
+}
 </script>
 
 <template>
@@ -62,7 +71,7 @@ function vote(item, value) {
       <textarea id="question" v-model="draft" :disabled="busy" maxlength="500" placeholder="例如：我的饭卡不见了，该怎么办？" @keydown.ctrl.enter.prevent="ask(draft)"></textarea>
       <div class="actions"><small>使用教学示例资料</small><button class="primary" :disabled="busy || !draft.trim()">发送问题</button></div>
     </form>
-    <div aria-live="polite"><AnswerCard v-for="item in turns" :key="item.id" :item="item" :busy="busy" @choose="ask" @vote="vote" @transfer="emit('transfer',$event)" /></div>
+    <div aria-live="polite"><AnswerCard v-for="item in turns" :key="item.id" :item="item" :busy="busy" @choose="ask" @vote="vote" @detail="saveDetail" @transfer="emit('transfer',$event)" /></div>
     </div><section class="common"><h2>常见问题</h2><div class="grid">
       <button v-for="t in questions" :key="t.question" class="topic" :disabled="busy" @click="ask(t.question)">
         <b aria-hidden="true">{{ t.mark }}</b><span><small>{{ t.name }}</small><strong>{{ t.question }}</strong></span><em>↗</em>
@@ -72,6 +81,6 @@ function vote(item, value) {
   <template v-else>
     <p v-if="busy && !history.length">正在读取记录…</p>
     <p v-else-if="!history.length && !error" class="empty">还没有问答记录。<button class="link" @click="emit('navigate','在线问答')">去提问 →</button></p>
-    <AnswerCard v-for="item in history" :key="item.id" :item="item" :busy="busy" historical @choose="ask" @vote="vote" @transfer="emit('transfer',$event)" />
+    <AnswerCard v-for="item in history" :key="item.id" :item="item" :busy="busy" historical @choose="ask" @vote="vote" @detail="saveDetail" @transfer="emit('transfer',$event)" />
   </template>
 </template>

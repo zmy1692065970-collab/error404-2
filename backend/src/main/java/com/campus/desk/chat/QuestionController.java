@@ -19,9 +19,10 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api/v1/questions")
 class QuestionController {
     record Question(String text, Long replyTo) {}
-    record Feedback(String value) {}
+    /** detail 为 null 表示不修改已有补充说明；空字符串表示清空。 */
+    record Feedback(String value, String detail) {}
     record Answer(long id, String text, String answer, String source, String kind, Evidence evidence,
-                  Instant answeredAt, String contextQuestion, String feedback) {}
+                  Instant answeredAt, String contextQuestion, String feedback, String feedbackDetail) {}
     private final ChatResolver resolver;
     private final JdbcTemplate db;
     private final SimpleJdbcInsert insert;
@@ -54,7 +55,7 @@ class QuestionController {
                 .addValue("source_scope", evidence == null ? null : evidence.scope())
                 .addValue("answered_at", Timestamp.from(now)).addValue("context_question", result.contextQuestion());
         long id = insert.executeAndReturnKey(values).longValue();
-        return new Answer(id, text, result.answer(), source, result.kind(), evidence, now, result.contextQuestion(), null);
+        return new Answer(id, text, result.answer(), source, result.kind(), evidence, now, result.contextQuestion(), null, null);
     }
 
     @GetMapping
@@ -68,7 +69,8 @@ class QuestionController {
         String answer = row.getString("answer");
         var evidence = title == null ? null : new Evidence(title, row.getString("source_version"), row.getString("source_scope"), answer);
         return new Answer(row.getLong("id"), row.getString("question"), answer, row.getString("citation"), row.getString("kind"),
-                evidence, row.getTimestamp("answered_at").toInstant(), row.getString("context_question"), row.getString("feedback"));
+                evidence, row.getTimestamp("answered_at").toInstant(), row.getString("context_question"),
+                row.getString("feedback"), row.getString("feedback_detail"));
     }
 
     @PostMapping("/{id}/feedback")
@@ -78,7 +80,20 @@ class QuestionController {
         if (input.value() == null || !List.of("HELPFUL", "INCORRECT", "INCOMPLETE").contains(input.value())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
-        if (db.update("UPDATE student_question SET feedback=? WHERE id=? AND student=? AND kind='ANSWERED'", input.value(), id, student) == 0) {
+        int updated;
+        if (input.detail() == null) {
+            // 只修改反馈类型时保留已经写过的补充说明
+            updated = db.update("UPDATE student_question SET feedback=? WHERE id=? AND student=? AND kind='ANSWERED'",
+                    input.value(), id, student);
+        } else {
+            String detail = input.detail().strip();
+            if (detail.length() > 500) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "补充说明不能超过 500 个字符");
+            }
+            updated = db.update("UPDATE student_question SET feedback=?, feedback_detail=? WHERE id=? AND student=? AND kind='ANSWERED'",
+                    input.value(), detail.isEmpty() ? null : detail, id, student);
+        }
+        if (updated == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         }
     }

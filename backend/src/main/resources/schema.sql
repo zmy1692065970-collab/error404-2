@@ -4,13 +4,20 @@ CREATE TABLE IF NOT EXISTS student_question (
     answer VARCHAR(1000) NOT NULL, citation VARCHAR(200),
     kind VARCHAR(24) NOT NULL, source_title VARCHAR(200), source_version VARCHAR(64),
     source_scope VARCHAR(120), answered_at TIMESTAMP NOT NULL, context_question VARCHAR(500),
-    feedback VARCHAR(24)
+    feedback VARCHAR(24), feedback_detail VARCHAR(500)
 );
+ALTER TABLE student_question ADD COLUMN IF NOT EXISTS feedback_detail VARCHAR(500);
+
 CREATE TABLE IF NOT EXISTS student_ticket (
     id VARCHAR(36) PRIMARY KEY, student VARCHAR(36) NOT NULL,
     summary VARCHAR(500) NOT NULL, department VARCHAR(24) NOT NULL,
     status VARCHAR(24) NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
+-- 把旧版本保存的部门简写迁移为规范全称，保证既有咨询单仍能被对应客服看到
+UPDATE student_ticket SET department='校园卡服务中心' WHERE department='校园卡';
+UPDATE student_ticket SET department='教务处' WHERE department='教务';
+UPDATE student_ticket SET department='后勤保障处' WHERE department='后勤';
+UPDATE student_ticket SET department='学生事务中心' WHERE department='学生事务';
 
 CREATE TABLE IF NOT EXISTS student_account (
     id VARCHAR(36) PRIMARY KEY, username VARCHAR(24) NOT NULL UNIQUE,

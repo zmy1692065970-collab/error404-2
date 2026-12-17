@@ -69,4 +69,33 @@ class ChatFlowTest {
                 .andExpect(status().isNotFound());
         api.perform(get("/api/v1/questions").session(session)).andExpect(jsonPath("$[0].feedback").value("INCORRECT"));
     }
+
+    @Test void feedbackDetailIsSavedAndCanBeCleared() throws Exception {
+        var session = student();
+        long id = ask(session, Map.of("text", "学生证怎么补办")).path("id").asLong();
+        String path = "/api/v1/questions/" + id + "/feedback";
+
+        api.perform(post(path).session(session).contentType("application/json")
+                        .content(json.writeValueAsBytes(Map.of("value", "INCORRECT", "detail", "补办地点写得不够清楚"))))
+                .andExpect(status().isNoContent());
+        api.perform(get("/api/v1/questions").session(session))
+                .andExpect(jsonPath("$[0].feedbackDetail").value("补办地点写得不够清楚"));
+
+        // 只更新反馈类型时，不覆盖已经填写的补充说明
+        api.perform(post(path).session(session).contentType("application/json")
+                        .content(json.writeValueAsBytes(Map.of("value", "INCOMPLETE"))))
+                .andExpect(status().isNoContent());
+        api.perform(get("/api/v1/questions").session(session))
+                .andExpect(jsonPath("$[0].feedback").value("INCOMPLETE"))
+                .andExpect(jsonPath("$[0].feedbackDetail").value("补办地点写得不够清楚"));
+
+        api.perform(post(path).session(student()).contentType("application/json")
+                        .content(json.writeValueAsBytes(Map.of("value", "INCOMPLETE", "detail", "其他人的反馈"))))
+                .andExpect(status().isNotFound());
+
+        api.perform(post(path).session(session).contentType("application/json")
+                        .content(json.writeValueAsBytes(Map.of("value", "INCOMPLETE", "detail", ""))))
+                .andExpect(status().isNoContent());
+        api.perform(get("/api/v1/questions").session(session)).andExpect(jsonPath("$[0].feedbackDetail").doesNotExist());
+    }
 }

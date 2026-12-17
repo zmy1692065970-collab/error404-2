@@ -24,7 +24,8 @@ import org.springframework.web.server.ResponseStatusException;
 public class StaffAccountService {
 
     public static final List<String> ROLES = List.of("STAFF", "AGENT", "ADMIN");
-    public static final List<String> DEPARTMENTS = List.of("教务", "学生事务", "后勤", "校园卡");
+    /** 承接部门使用规范全称，避免把“校园卡”这类业务名称当作部门。 */
+    public static final List<String> DEPARTMENTS = List.of("教务处", "学生事务中心", "后勤保障处", "校园卡服务中心");
 
     public record StaffForm(String username, String name, String role, List<String> departments,
                             String password, Boolean enabled) {}

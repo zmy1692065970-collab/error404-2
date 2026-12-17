@@ -3,6 +3,7 @@ package com.campus.desk.platform;
 import jakarta.servlet.http.HttpSession;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -22,6 +23,13 @@ public final class PlatformSession {
     public static final String NAME = "auth.name";
     public static final String ROLE = "auth.role";
     public static final String DEPARTMENTS = "auth.departments";
+
+    /** 旧版部门简写到规范全称的映射，兼容已保存的客服账号会话。 */
+    private static final Map<String, String> LEGACY_DEPARTMENTS = Map.of(
+            "校园卡", "校园卡服务中心",
+            "教务", "教务处",
+            "后勤", "后勤保障处",
+            "学生事务", "学生事务中心");
 
     private PlatformSession() {
     }
@@ -132,7 +140,11 @@ public final class PlatformSession {
         }
         for (String part : raw.split("[,，、\\s]+")) {
             String value = part.strip();
-            if (!value.isEmpty() && !list.contains(value)) {
+            if (value.isEmpty()) {
+                continue;
+            }
+            value = LEGACY_DEPARTMENTS.getOrDefault(value, value);
+            if (!list.contains(value)) {
                 list.add(value);
             }
         }

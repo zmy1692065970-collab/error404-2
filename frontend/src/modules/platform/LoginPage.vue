@@ -4,7 +4,7 @@ import library from '../../assets/library.jpg'
 import { login, register, ssoLogin, staffLogin } from './module.js'
 
 defineProps({ message: String })
-const emit = defineEmits(['login', 'admin', 'home'])
+const emit = defineEmits(['login', 'home'])
 
 const tab = ref('student')
 const registerMode = ref(false)
@@ -16,8 +16,10 @@ const STUDENT_DEMO = { username: 'studemo1', password: 'pass1234', name: '学生
 const STAFF_ACCOUNTS = [
   { username: 'staff01', password: 'staff123', name: '林编辑', role: '知识维护' },
   { username: 'staff02', password: 'staff123', name: '王审核', role: '知识维护' },
-  { username: 'agent01', password: 'staff123', name: '客服·教务', role: '人工客服' },
-  { username: 'agent02', password: 'staff123', name: '客服·后勤', role: '人工客服' },
+  { username: 'agent01', password: 'staff123', name: '客服·教务处', role: '人工客服' },
+  { username: 'agent02', password: 'staff123', name: '客服·后勤保障处', role: '人工客服' },
+  { username: 'agent03', password: 'staff123', name: '客服·学生事务中心', role: '人工客服' },
+  { username: 'agent04', password: 'staff123', name: '客服·校园卡服务中心', role: '人工客服' },
   { username: 'admin01', password: 'staff123', name: '系统管理员', role: '系统管理员' }
 ]
 
@@ -182,11 +184,6 @@ async function submit() {
               </button>
             </div>
           </div>
-
-          <p v-if="tab === 'student'" class="switch ops-link">
-            知识运营与审核发布
-            <button type="button" class="link" :disabled="pending" @click="emit('admin')">进入知识运营台</button>
-          </p>
         </form>
       </section>
     </div>
@@ -250,7 +247,6 @@ async function submit() {
 .demo-list button:hover:enabled { border-color: #9cb8f5; background: #f4f8ff; }
 .demo-list b { font-size: .8rem; font-weight: 650; color: #1c2b4a; }
 .demo-list span { font-size: .72rem; color: #7c8aa6; font-family: ui-monospace, Consolas, monospace; }
-.ops-link { border-top: 1px dashed #dce5f2; padding-top: 12px; margin-top: 14px; justify-content: space-between; }
 .sso-hint { margin: 10px 0 0; color: #6b7c99; font-size: .82rem; line-height: 1.7; }
 .sso-hint code { background: #eef3fc; border-radius: 4px; padding: 1px 6px; font-size: .78rem; }
 

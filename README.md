@@ -58,7 +58,7 @@
 | --- | --- | --- | --- |
 | `studemo1` | `pass1234` | 学生 | 启动时不存在才创建，也可在登录页自注册 |
 | `staff01` / `staff02` | `staff123` | 知识维护 | 林编辑 / 王审核；兼任编写与审核，自审仍被拒绝 |
-| `agent01` / `agent02` | `staff123` | 人工客服 | 授权部门：教务 / 后勤 |
+| `agent01` / `agent02` / `agent03` / `agent04` | `staff123` | 人工客服 | 授权部门：教务处 / 后勤保障处 / 学生事务中心 / 校园卡服务中心 |
 | `admin01` | `staff123` | 系统管理员 | 可查审计；不自动获得知识审核 / 咨询处理权限 |
 
 ## B 模块联调与演示
@@ -70,11 +70,11 @@
 
 C 侧对接点为 knowledge/PublishedGuides.java。B 传入事务标识和答复时刻，C 提供该时刻已审核发布且学生可见的有效资料，含标题、版本、适用范围及正文。目前实现采用本地发布样例，支持 CARD_LOSS、CARD_DESK、ENROLLMENT、REPAIR、STUDENT_ID 五类事务。B 在选定范围内生成答复并保存引用快照。不同适用资料同时命中或读取失败会给出人工咨询入口。
 
-POST /api/v1/questions 接收 text，可选 replyTo 指向本人需要澄清或更正的问答记录。响应保留 text、answer、source，并提供 id、kind、evidence、answeredAt、contextQuestion、feedback。GET /api/v1/questions 按时间从新到旧返回本人的回答快照。POST /api/v1/questions/{id}/feedback 接收 value（HELPFUL、INCOMPLETE、INCORRECT），成功返回 204。
+POST /api/v1/questions 接收 text，可选 replyTo 指向本人需要澄清或更正的问答记录。响应保留 text、answer、source，并提供 id、kind、evidence、answeredAt、contextQuestion、feedback、feedbackDetail。GET /api/v1/questions 按时间从新到旧返回本人的回答快照。POST /api/v1/questions/{id}/feedback 接收 value（HELPFUL、INCOMPLETE、INCORRECT）以及可选的 detail（学生填写的具体补充说明），成功返回 204。
 
 ## 接口与验证
 
-学生端通过 /api/v1/auth/register 和 /api/v1/auth/login 注册或登录，通过 /api/v1/auth/me 恢复会话，使用 /api/v1/auth/logout 退出。/api/v1/questions 与 /api/v1/tickets 均支持 POST 提交和 GET 查询本人账号的记录。人工咨询提交前需选择部门并确认共享。课程演示包含四类校园事务的示例指南及常见问法，其他问题可转人工。客服受理、学校统一身份认证、正式校方资料和审核流程属于后续迭代。环境检查接口为 `GET /api/v1/health`。数据库查询成功时返回 HTTP 200 和 `{"database":"UP"}`，查询失败时返回 HTTP 503 和 `{"database":"DOWN"}`。
+学生端通过 /api/v1/auth/register 和 /api/v1/auth/login 注册或登录，通过 /api/v1/auth/me 恢复会话，使用 /api/v1/auth/logout 退出。/api/v1/questions 与 /api/v1/tickets 均支持 POST 提交和 GET 查询本人账号的记录。人工咨询提交前需选择部门并确认共享；人工客服通过 `GET /api/v1/tickets/staff` 查看自己授权部门内的咨询单。课程演示包含四类校园事务的示例指南及常见问法，其他问题可转人工。客服受理、学校统一身份认证、正式校方资料和审核流程属于后续迭代。环境检查接口为 `GET /api/v1/health`。数据库查询成功时返回 HTTP 200 和 `{"database":"UP"}`，查询失败时返回 HTTP 503 和 `{"database":"DOWN"}`。
 
 后端在 `backend/` 执行 `mvn test`。前端在 `frontend/` 执行 `pnpm install --frozen-lockfile` 后执行 `pnpm build`。
 

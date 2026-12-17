@@ -45,22 +45,22 @@ class PlatformAdminTest {
         assertTrue(listBody.contains("agent01"));
         api.perform(get("/api/v1/platform/staff/meta").session(admin))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.departments[0]").value("教务"))
-                .andExpect(jsonPath("$.departments[3]").value("校园卡"));
+                .andExpect(jsonPath("$.departments[0]").value("教务处"))
+                .andExpect(jsonPath("$.departments[3]").value("校园卡服务中心"));
 
         String username = "a" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
         Map<String, Object> create = new HashMap<>();
         create.put("username", username);
         create.put("name", "测试客服");
         create.put("role", "AGENT");
-        create.put("departments", List.of("校园卡"));
+        create.put("departments", List.of("校园卡服务中心"));
         create.put("password", "temp-pass-123");
         create.put("enabled", true);
         var created = api.perform(post("/api/v1/platform/staff").session(admin)
                         .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(create)))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.role").value("AGENT"))
-                .andExpect(jsonPath("$.departments[0]").value("校园卡"))
+                .andExpect(jsonPath("$.departments[0]").value("校园卡服务中心"))
                 .andReturn().getResponse();
         String id = json.readTree(created.getContentAsByteArray()).path("id").asText();
         assertEquals(1, db.queryForObject(
@@ -71,25 +71,25 @@ class PlatformAdminTest {
         api.perform(get("/api/v1/auth/me").session(agent))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.role").value("AGENT"))
-                .andExpect(jsonPath("$.departments[0]").value("校园卡"));
+                .andExpect(jsonPath("$.departments[0]").value("校园卡服务中心"));
 
         // 调整部门与姓名：同一会话的下一个请求立即使用新范围
         Map<String, Object> update = new HashMap<>();
         update.put("name", "测试客服二");
         update.put("role", "AGENT");
-        update.put("departments", List.of("教务", "学生事务"));
+        update.put("departments", List.of("教务处", "学生事务中心"));
         update.put("enabled", true);
         api.perform(put("/api/v1/platform/staff/" + id).session(admin)
                         .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(update)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.name").value("测试客服二"))
-                .andExpect(jsonPath("$.departments[0]").value("教务"))
-                .andExpect(jsonPath("$.departments[1]").value("学生事务"));
+                .andExpect(jsonPath("$.departments[0]").value("教务处"))
+                .andExpect(jsonPath("$.departments[1]").value("学生事务中心"));
         api.perform(get("/api/v1/auth/me").session(agent))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.name").value("测试客服二"))
-                .andExpect(jsonPath("$.departments[0]").value("教务"))
-                .andExpect(jsonPath("$.departments[1]").value("学生事务"));
+                .andExpect(jsonPath("$.departments[0]").value("教务处"))
+                .andExpect(jsonPath("$.departments[1]").value("学生事务中心"));
         assertTrue(db.queryForObject(
                 "SELECT COUNT(*) FROM audit_event WHERE action='STAFF_ACCOUNT_UPDATED' AND target_id=?",
                 Integer.class, id) >= 1);
@@ -122,7 +122,7 @@ class PlatformAdminTest {
         weak.put("username", "agent_weak");
         weak.put("name", "弱口令");
         weak.put("role", "AGENT");
-        weak.put("departments", List.of("教务"));
+        weak.put("departments", List.of("教务处"));
         weak.put("password", "123");
         api.perform(post("/api/v1/platform/staff").session(admin)
                         .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(weak)))

@@ -53,7 +53,7 @@ class PlatformAccessTest {
                         .content(json.writeValueAsBytes(Map.of("username", "agent01", "password", "staff123"))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.role").value("AGENT"))
-                .andExpect(jsonPath("$.departments[0]").value("教务"));
+                .andExpect(jsonPath("$.departments[0]").value("教务处"));
     }
 
     @Test void wrongPasswordAndDisabledAccountAreRejectedAndAudited() throws Exception {
@@ -100,24 +100,24 @@ class PlatformAccessTest {
 
     @Test void departmentScopeIsCheckedPerRequest() throws Exception {
         MockHttpSession agent = staffLogin("agent01");
-        PlatformIdentity identity = PlatformSession.requireDepartment(agent, "教务");
+        PlatformIdentity identity = PlatformSession.requireDepartment(agent, "教务处");
         assertEquals("agent01", identity.username());
         ResponseStatusException denied = assertThrows(ResponseStatusException.class,
-                () -> PlatformSession.requireDepartment(agent, "后勤"));
+                () -> PlatformSession.requireDepartment(agent, "后勤保障处"));
         assertEquals(HttpStatus.FORBIDDEN, denied.getStatusCode());
 
         MockHttpSession anonymous = new MockHttpSession();
         ResponseStatusException unauthenticated = assertThrows(ResponseStatusException.class,
-                () -> PlatformSession.requireDepartment(anonymous, "教务"));
+                () -> PlatformSession.requireDepartment(anonymous, "教务处"));
         assertEquals(HttpStatus.UNAUTHORIZED, unauthenticated.getStatusCode());
 
         var student = TestStudents.register(api);
         ResponseStatusException wrongRole = assertThrows(ResponseStatusException.class,
-                () -> PlatformSession.requireDepartment(student, "教务"));
+                () -> PlatformSession.requireDepartment(student, "教务处"));
         assertEquals(HttpStatus.FORBIDDEN, wrongRole.getStatusCode());
 
         MockHttpSession agentTwo = staffLogin("agent02");
-        assertEquals("agent02", PlatformSession.requireDepartment(agentTwo, "后勤").username());
+        assertEquals("agent02", PlatformSession.requireDepartment(agentTwo, "后勤保障处").username());
     }
 
     @Test void logoutInvalidatesStaffSession() throws Exception {

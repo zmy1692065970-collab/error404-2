@@ -8,7 +8,7 @@ const emit = defineEmits(['logout', 'back'])
 const ROLE_LABELS = { STAFF: '知识维护', AGENT: '人工客服', ADMIN: '系统管理员' }
 const RESULT_LABELS = { SUCCESS: '成功', DENIED: '拒绝', FAILED: '失败' }
 const FALLBACK_ROLES = ['STAFF', 'AGENT', 'ADMIN']
-const FALLBACK_DEPTS = ['教务', '学生事务', '后勤', '校园卡']
+const FALLBACK_DEPTS = ['教务处', '学生事务中心', '后勤保障处', '校园卡服务中心']
 
 const tab = ref('audit')
 const notice = ref('')

@@ -154,18 +154,18 @@ const steps = [
 <style scoped>
 .home { min-height: 100svh; background: linear-gradient(180deg, #edf3ff 0%, #f6f8fd 46%, #ffffff 100%); color: #1c2b4a; }
 .home-nav { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 28px; padding: 14px clamp(20px, 4vw, 56px); background: #ffffffd9; backdrop-filter: blur(10px); border-bottom: 1px solid #e3ebf7; }
-.brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; color: #1c2b4a; font-weight: 700; letter-spacing: .02em; }
-.mark { display: inline-flex; align-items: flex-end; gap: 3px; width: 26px; height: 25px; color: #3b6ef5; }
+.brand { display: inline-flex; align-items: center; gap: 10px; padding: 0; border: 0; text-decoration: none; color: #1c2b4a; font-size: 1rem; font-weight: 700; letter-spacing: .02em; line-height: 1; }
+.mark { display: inline-flex; align-items: flex-end; gap: 3px; width: 26px; height: 25px; color: #3b6ef5; flex: none; }
 .mark i { width: 5px; height: 18px; background: currentColor; border-radius: 2px; }
 .mark i:nth-child(2) { height: 24px; }
 .mark i:last-child { height: 20px; transform: rotate(-14deg); transform-origin: bottom; }
-.brand-text { display: inline-flex; align-items: baseline; gap: 6px; font-size: 1.08rem; }
-.brand-text small { font-weight: 500; font-size: .78rem; color: #6b7c99; }
-.nav-links { display: flex; gap: 22px; margin-left: 12px; flex: 1; }
-.nav-links a { color: #44557a; text-decoration: none; font-size: .9rem; padding: 4px 0; }
+.brand-text { display: inline-flex; align-items: center; gap: 6px; font-size: 1.08rem; line-height: 1; white-space: nowrap; }
+.brand-text small { font-weight: 500; font-size: .78rem; line-height: 1; color: #6b7c99; }
+.nav-links { display: flex; align-items: center; gap: 22px; margin-left: 12px; flex: 1; align-self: stretch; }
+.nav-links a { display: inline-flex; align-items: center; color: #44557a; text-decoration: none; font-size: .9rem; line-height: 1; padding: 4px 0; }
 .nav-links a:hover { color: #3b6ef5; }
 .nav-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; }
-.nav-login { border: 0; background: linear-gradient(135deg, #3b6ef5, #5b86f7); color: #fff; border-radius: 8px; padding: 9px 24px; font-size: .9rem; font-weight: 650; box-shadow: 0 8px 18px #3b6ef53d; }
+.nav-login { border: 0; background: linear-gradient(135deg, #3b6ef5, #5b86f7); color: #fff; border-radius: 8px; padding: 9px 24px; font-size: .9rem; font-weight: 650; line-height: 1.2; box-shadow: 0 8px 18px #3b6ef53d; }
 .nav-login:hover { filter: brightness(1.05); }
 
 .hero { position: relative; display: grid; grid-template-columns: minmax(0, 1.06fr) minmax(0, .94fr); gap: clamp(28px, 4vw, 64px); align-items: center; padding: clamp(40px, 6vw, 88px) clamp(20px, 4vw, 56px) clamp(30px, 4vw, 56px); max-width: 1240px; margin: 0 auto; }

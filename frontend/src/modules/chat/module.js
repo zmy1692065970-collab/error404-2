@@ -8,6 +8,8 @@ export function readHistory() {
   return api('questions')
 }
 
-export function saveFeedback(id, value) {
-  return api('questions/' + id + '/feedback', { value })
+export function saveFeedback(id, value, detail) {
+  const body = { value }
+  if (detail !== undefined) body.detail = detail
+  return api('questions/' + id + '/feedback', body)
 }
