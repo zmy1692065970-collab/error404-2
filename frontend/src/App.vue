@@ -3,6 +3,7 @@ import { ref, onMounted, onUnmounted } from 'vue'
 import HomePage from './modules/platform/HomePage.vue'
 import LoginPage from './modules/platform/LoginPage.vue'
 import StaffHome from './modules/platform/StaffHome.vue'
+import AdminConsole from './modules/platform/AdminConsole.vue'
 import StudentDesk from './StudentDesk.vue'
 import AdminKnowledge from './modules/knowledge/AdminKnowledge.vue'
 import { api } from './modules/platform/module.js'
@@ -24,6 +25,7 @@ function apply(identity) {
   setHash('')
   if (identity.kind === 'STUDENT') view.value = 'desk'
   else if (identity.role === 'STAFF') view.value = 'admin'
+  else if (identity.role === 'ADMIN') view.value = 'console'
   else view.value = 'staff'
 }
 
@@ -82,6 +84,7 @@ onUnmounted(() => window.removeEventListener('session-expired', expired))
     <HomePage v-if="view === 'home'" @login="openLogin" @admin="openAdmin" />
     <LoginPage v-else-if="view === 'login'" :message="message" @login="apply" @admin="openAdmin" @home="backHome" />
     <AdminKnowledge v-else-if="view === 'admin'" @identity="apply" @close="clearSession" />
+    <AdminConsole v-else-if="view === 'console' && account" :identity="account" @logout="clearSession" @back="clearSession" />
     <StaffHome v-else-if="view === 'staff' && account" :identity="account" @logout="clearSession" @back="clearSession" />
     <StudentDesk v-else-if="account" :key="account.username" :student="account" @logout="apply(null)" />
     <HomePage v-else @login="openLogin" @admin="openAdmin" />

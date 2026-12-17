@@ -4,7 +4,7 @@
 
 ## 本地运行
 
-准备 JDK 17、Maven 3.9+、Node.js 20+ 和 pnpm 9。在仓库根目录打开两个 PowerShell 终端，分别执行以下命令。
+准备 JDK 25、Maven 3.9+、Node.js 20+ 和 pnpm 9。在仓库根目录打开两个 PowerShell 终端，分别执行以下命令。
 
 > 知识运营台与 RAG 语义检索还需要 Docker（pgvector，端口 5433）和 Ollama 两个本地模型，完整步骤、账号与验收清单见 [`docs/本地复现教程.md`](docs/本地复现教程.md)。
 
@@ -43,7 +43,13 @@
 - `GET /api/v1/auth/me` 返回 `{kind, id, username, name, role, departments}`；`kind` 为 `STUDENT` 或 `STAFF`，`role` 为 `STUDENT / AGENT / STAFF / ADMIN`；
 - 知识运营台 `/api/v1/admin/knowledge/**` 只允许知识维护工作人员（`STAFF`），不再使用 `X-Admin-User / X-Admin-Role` 模拟请求头；
 - 客服按授权部门处理咨询单：后端调用 `PlatformSession.requireDepartment(session, 部门)`（授权部门写在 `staff_account.departments`）；
-- 审计：关键操作写入 `audit_event`（成功与业务同事务，登录失败 / 越权拒绝独立事务），管理员可查 `GET /api/v1/platform/audit-events?limit=50`；
+- 系统管理员登录后进入「系统管理」控制台：审计事件查询/清理与工作人员账号、角色、授权部门管理；相关接口仅管理员可用：
+  - `GET /api/v1/platform/staff`、`POST /api/v1/platform/staff`、`PUT /api/v1/platform/staff/{id}`、`GET /api/v1/platform/staff/meta`
+  - `GET /api/v1/platform/audit-events?result=&actor=&limit=`、`POST /api/v1/platform/audit-events/cleanup`
+  - 角色/部门变更在该账号下一次请求立即生效，停用后现有会话立即失效；
+- 统一身份认证（SSO）适配位：`POST /api/v1/auth/sso/login {ticket}`；配置 `CAMPUS_SSO_VERIFY_URL`（或 `campus.sso.verify-url`）后向学校校验服务提交票据；未配置/不可用时返回 503，不默认放行；工作人员角色与部门始终以本系统 `staff_account` 为准（真实学校接口仍待核实 AS-01）；
+- 审计保留清理：默认保留 180 天（候选，`campus.audit.retention-days`），每天 03:30 清理并写 `AUDIT_RETENTION_CLEANED` 审计，管理员也可在控制台手动触发；
+- 审计：关键操作写入 `audit_event`（成功与业务同事务，登录失败 / 越权拒绝独立事务）；
 - 错误响应统一为 `{timestamp, status, code, error, message, requestId, retryable}`，响应头带 `X-Request-Id`。
 
 演示账号（仅本地演示，口令不用于生产；工作人员账号种子在 `backend/src/main/resources/data.sql`）：

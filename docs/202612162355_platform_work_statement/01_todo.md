@@ -6,7 +6,7 @@
 
 ```powershell
 mvn test
-# 期望：Tests run: 30, Failures: 0, Errors: 0
+# 期望：Tests run: 39, Failures: 0, Errors: 0
 ```
 
 前端（在 `frontend/` 执行）：
@@ -53,14 +53,26 @@ node node_modules/vite/bin/vite.js build
 - 审计事件保留与清理（BR-16 候选 180 天）。
 - 浏览器端到端走查与移动端截图（PR 里补证据）。
 
+## D. 组员反馈项处理（2026-12-17）
+
+| 反馈项 | 处理结果 | 验证 |
+|---|---|---|
+| 移动端 390px 未验证 | 用无头 Edge + CDP `Emulation.setDeviceMetricsOverride(390×900, mobile)` 检查首页、登录页、学生在线问答、人工咨询、知识运营台、管理台审计/账号页：`scrollWidth == 390`，无页面级横向溢出；宽表格在自身容器内横向滚动 | 自动截图人工核对通过 |
+| 未接真实 SSO | 新增 `SsoVerifier` + `POST /api/v1/auth/sso/login`，配置 `CAMPUS_SSO_VERIFY_URL` 即可对接（票据无效 401、超时/5xx 503、未配置 503）；工作人员角色/部门仍以 `staff_account` 为准；登录页新增「统一认证」页签 | `SsoAuthTest` 3 用例（本地 HTTP 桩，含超时/5xx/无效票据） |
+| 角色/部门管理无接口无页面 | 新增 `GET/POST /api/v1/platform/staff`、`PUT /api/v1/platform/staff/{id}`、`GET /api/v1/platform/staff/meta` 与管理员控制台「账号与权限」页；`IdentityRefreshFilter` 每请求刷新身份，变更下一请求生效、停用立即 401；管理员不能停用/降级自己，至少保留一个启用管理员 | `PlatformAdminTest` 3 用例 + 真实服务冒烟 |
+| 管理员无独立页面 | 新增「系统管理」控制台 `AdminConsole.vue`：审计事件（结果/主体筛选、清理过期审计）与账号与权限管理；`admin01` 登录直接进入 | 无头 Edge 桌面与 390px 截图核对 |
+| 人工客服工单属于 D | 不越界实现；A 已提供客服账号、管理台可创建/调整部门、`PlatformSession.requireDepartment` 与占位工作台 | — |
+| 审计保留清理（S4）未做 | 新增 `AuditRetentionService`：默认保留 180 天（候选），每日 03:30 清理并写 `AUDIT_RETENTION_CLEANED`；管理员可手动触发 `POST /api/v1/platform/audit-events/cleanup` | `AuditRetentionTest` 3 用例 |
+
 ## 实测证据（本轮）
 
-- 后端：`mvn test` → `Tests run: 30, Failures: 0, Errors: 0`（原 23 + 新增 PlatformAccessTest 7；KnowledgePipelineTest 已改会话身份）。
+- 后端：`mvn test` → `Tests run: 39, Failures: 0, Errors: 0`（原 23 + PlatformAccess 7 + PlatformAdmin 3 + SsoAuth 3 + AuditRetention 3；KnowledgePipelineTest 已改会话身份）。
 - 关键用例：
   - `PlatformAccessTest.studentAndAgentCannotEnterKnowledgeAdminButStaffCan`：未登录 401 / 学生与客服 403 / 知识维护 200，且 `ACCESS_DENIED` 审计与 `X-Request-Id` 关联；
   - `PlatformAccessTest.departmentScopeIsCheckedPerRequest`：教务客服可过、后勤部门 403、未登录 401、学生 403；
   - `PlatformAccessTest.adminCanQueryAuditEventsAndOthersCannot`：仅管理员 200；
   - `KnowledgePipelineTest`：staff01（林编辑）提交后自审 403，staff02（王审核）审核通过；`audit_event` 有 `KNOWLEDGE_APPROVED` 与 `KNOWLEDGE_REVIEW/DENIED`。
-- 前端：`vite build` → `✓ built in 633ms`（dist 产出正常）。
-- 浏览器（无头 Edge + CDP 自动登录，1440px）：首页、登录页、学生在线问答、人工咨询、知识运营台（知识条目）、审核记录截图核对通过；颜色与首页/登录页统一为浅蓝白。
-- 真实服务冒烟（可选，`java -jar backend/target/campus-service-desk-0.1.0.jar --campus.rag.enabled=false --campus.rag.ingest-on-startup=false`）：`GET /api/v1/health` 200；`POST /api/v1/auth/staff/login` 返回 kind/role/departments；学生会话访问运营台 403；管理员会话查询审计 200。
+- 前端：`vite build` → `✓ built in 1.67s`（dist 产出正常）。
+- 浏览器（无头 Edge + CDP 自动登录，1440px）：首页、登录页、学生在线问答、人工咨询、知识运营台（知识条目）、审核记录、管理员控制台（审计事件/账号与权限/新建弹窗）、统一认证页签截图核对通过；颜色与首页/登录页统一为浅蓝白。
+- 移动端 390px：上述主要页面 `scrollWidth == 390`（无页面级横向溢出），管理台宽表格在容器内横向滚动。
+- 真实服务冒烟：`GET /api/v1/health` 200；管理员登录后 `GET /api/v1/platform/staff` 200（5 个种子账号）、`/meta` 返回角色与部门、`POST /api/v1/platform/audit-events/cleanup` 200（`removed`/`retentionDays=180`）；`POST /api/v1/auth/sso/login` 未配置返回 503；`staff01` 访问 `/api/v1/platform/staff` 403。

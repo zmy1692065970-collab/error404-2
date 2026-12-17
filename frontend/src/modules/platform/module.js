@@ -37,5 +37,27 @@ export async function api(path, data, { method } = {}) {
 export const login = (username, password) => api('auth/login', { username, password })
 export const register = (username, password) => api('auth/register', { username, password })
 export const staffLogin = (username, password) => api('auth/staff/login', { username, password })
+/** 统一身份认证（SSO）适配位：票据由学校统一认证服务校验；未配置时服务端返回 503 */
+export const ssoLogin = (ticket) => api('auth/sso/login', { ticket })
 export const me = () => api('auth/me')
 export const logout = () => api('auth/logout', {})
+
+/** 审计查询与清理（仅系统管理员） */
+export const auditApi = {
+  list: ({ result = '', actor = '', limit = 100 } = {}) => {
+    const params = new URLSearchParams()
+    if (result) params.set('result', result)
+    if (actor) params.set('actor', actor)
+    params.set('limit', String(limit))
+    return api('platform/audit-events?' + params.toString(), undefined)
+  },
+  cleanup: () => api('platform/audit-events/cleanup', {}, { method: 'POST' })
+}
+
+/** 工作人员账号 / 角色 / 授权部门管理（仅系统管理员） */
+export const staffAdmin = {
+  list: () => api('platform/staff'),
+  meta: () => api('platform/staff/meta'),
+  create: (form) => api('platform/staff', form),
+  update: (id, form) => api('platform/staff/' + encodeURIComponent(id), form, { method: 'PUT' })
+}

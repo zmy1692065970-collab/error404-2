@@ -22,6 +22,11 @@
 | 首页 + 登录入口 | 已完成（2026-12-17 补充） | `frontend/src/modules/platform/HomePage.vue`：顶部导航、右上角「登录」按钮，主视觉区（办理范围九宫格 + 示例回答卡片）、平台特性条、服务能力三卡片、四步流程；`App.vue` 未登录先显示首页，点登录才进入登录页；`#/login` 可直接打开登录页 | 无 |
 | 登录后页面统一浅色配色 | 已完成（2026-12-17 补充） | `src/style.css`（学生服务台侧栏/工作区/卡片/按钮/话题列表改为白底浅蓝、蓝色主按钮，橙色仅作“常见问题”强调线）；`chat/AnswerCard.vue`（引用块与反馈按钮）；`knowledge/AdminKnowledge.vue`（运营台登录、筛选、条目卡、审核记录表、弹层）；`platform/StaffHome.vue`（浅色）；顺带修复 `StudentDesk.vue` 中 `v-show` 加在碎片根组件上导致「人工咨询」页重复显示「问答记录」的问题（改为外层包裹） | 已用无头 Edge 自动登录并截图核对（学生在线问答、人工咨询、知识运营台、审核记录） |
 | 文档补充 | 已完成（本文件集） | 本目录 + `README.md` + `docs/本地复现教程.md` 更新 | — |
+| 角色 / 部门管理接口与页面 | 已完成（2026-12-17 补充） | `platform/StaffAccountService.java`、`StaffAdminController.java`：`GET/POST /api/v1/platform/staff`、`PUT /api/v1/platform/staff/{id}`、`GET /api/v1/platform/staff/meta`（仅管理员）；前端 `AdminConsole.vue`「账号与权限」页可新建/编辑账号、切换角色、勾选授权部门、启停账号、重置密码；`IdentityRefreshFilter` 每请求从 DB 刷新会话身份，变更下一请求立即生效、停用立即 401；`PlatformAdminTest` 3 用例 | 无 |
+| 管理员独立页面（控制台） | 已完成（2026-12-17 补充） | `frontend/src/modules/platform/AdminConsole.vue`：`ADMIN` 登录后进入「系统管理」控制台，含「审计事件」（按结果/主体筛选、刷新、清理过期审计）与「账号与权限」；`App.vue` 新增 `console` 视图；不再只有接口 | 可再按需补分页 |
+| 统一身份认证（SSO）适配位 | 已完成适配器（2026-12-17 补充） | `SsoVerifier.java` + `SsoAuthController.java`：`POST /api/v1/auth/sso/login {ticket}`；配置 `campus.sso.verify-url`（`CAMPUS_SSO_VERIFY_URL`）后向该地址校验票据，超时/5xx → 503，票据无效 → 401；未配置 → 明确 503，不默认放行；工作人员角色/部门仍以 `staff_account` 为准（忽略外部 role）；登录页新增「统一认证」页签；`SsoAuthTest` 用本地 HTTP 桩覆盖学生/工作人员/无效/超时/5xx（3 用例） | 真实学校 SSO 接口与字段映射仍待核实（AS-01），未核实前不声称已接入 |
+| 审计保留清理（S4） | 已完成（2026-12-17 补充） | `AuditRetentionService.java`：默认保留 180 天（`campus.audit.retention-days`），每天 03:30（`campus.audit.cleanup-cron`）清理 `audit_event` 过期记录，并追加 `AUDIT_RETENTION_CLEANED` 审计；管理员接口 `POST /api/v1/platform/audit-events/cleanup` 可手动触发；`AuditRetentionTest` 3 用例 | 真实保留期以数据责任方确认为准（BR-16 仍为候选值） |
+| 移动端 390px 验证 | 已完成（2026-12-17 补充） | 无头 Edge + CDP `Emulation.setDeviceMetricsOverride(390×900, mobile)` 自动登录检查：首页、登录页、学生在线问答、人工咨询、知识运营台、管理台审计/账号页，`document.documentElement.scrollWidth == 390` 无页面级横向溢出；管理台宽表格在自身容器内横向滚动；截图人工核对通过 | 真机浏览器可再抽测 |
 
 ## ③ 硬性规则与项目约定（A 负责部分）
 
@@ -49,12 +54,12 @@
 
 ## ⑤ 风险与未验证
 
-- 已用无头 Edge 在 1440px 桌面视口自动登录并截图核对：首页、登录页、学生在线问答、人工咨询、知识运营台、审核记录；**移动端 390px 真实视口未验证**（无头浏览器最小窗口宽度限制）。
-- 未接入真实统一身份认证（SSO）：当前为本地账号 + 演示口令，真实接口与字段映射待核实（SRS AS-01）。
-- 角色 / 部门管理暂无接口与页面：当前通过 `data.sql` 种子维护；「角色授予变更审计」的变更接口属后续增强。
-- 系统管理员没有独立页面：仅提供 `GET /api/v1/platform/audit-events` 接口，前端 `StaffHome.vue` 显示说明。
-- 人工客服的咨询单受理 / 答复尚未实现（成员 D 的工作）；A 只提供 `PlatformSession.requireDepartment` 与账号。
-- 审计保留 / 清理（BR-16、S4）未实现。
+- 移动端 390px 已用无头 Edge 的 CDP 设备模拟验证（首页、登录页、学生在线问答、人工咨询、知识运营台、管理台审计/账号页均无页面级横向溢出，`scrollWidth == 390`）；真机浏览器可再抽测。
+- **真实学校 SSO 未接入**：已实现可配置的 `SsoVerifier` 适配器与本地 HTTP 桩测试；配置 `campus.sso.verify-url` 后即按约定工作，但学校真实接口与字段映射仍待核实（SRS AS-01），未核实前不声称已接入真实统一身份认证。
+- 角色 / 部门管理已有接口与管理员页面；学生角色固定为 STUDENT，暂无学生账号管理界面（学生可自注册或 SSO 自动建映射）。
+- 管理员已有独立控制台（审计事件 + 账号与权限）；审计分页暂以 `limit` 上限 200 控制，未做翻页。
+- 人工客服的咨询单受理 / 答复仍属成员 D 的工作；A 只提供账号（可在管理台创建/调整部门）、`PlatformSession.requireDepartment` 与占位工作台。
+- 审计保留清理已实现（默认 180 天，候选值；定时任务 + 管理员手动触发，清理本身留审计）；问答 / 咨询 / 知识记录的保留清理仍属各模块与 S4 后续。
 - 测试仍使用 H2 内存库（团队现有测试基座），非 PostgreSQL。
 
 ## ⑥ 给队友的同步（接口变更与协作）
@@ -73,10 +78,16 @@
 - 前端改版只动公共外观：首页/登录页/学生服务台浅色配色，`ChatPanel` 与 `AnswerCard` 的 DOM 结构未变。
 
 **给 D（人工咨询）**
-- 客服账号：`agent01 / staff123`（授权部门：教务）、`agent02 / staff123`（授权部门：后勤）；角色 `AGENT`，`departments` 存在 `staff_account`。
+- 客服账号：`agent01 / staff123`（授权部门：教务）、`agent02 / staff123`（授权部门：后勤）；角色 `AGENT`，`departments` 存在 `staff_account`。管理员已在管理台「账号与权限」中支持新建 / 调整客服账号与授权部门（无需再改 SQL）。
 - 受理 / 答复接口请用 `PlatformSession.requireRole(session, PlatformRole.AGENT)` 或 `PlatformSession.requireDepartment(session, 部门)` 做服务端校验（未登录 401、跨部门 403）；操作写审计用 `AuditService.record / recordBy / denied`（成功同事务、拒绝独立事务）。
 - 客服登录后的展示页目前是 `frontend/src/modules/platform/StaffHome.vue`（显示授权部门与说明），工单页面可直接把该组件替换为你的客服工作台；学生端人工咨询页已统一浅色配色，交互未变。
 - 学生端 `StudentDesk.vue` 顺带修复了 `v-show` 加在碎片根组件上导致人工咨询页重复显示问答记录的问题（不影响接口）。
+
+**管理员与 SSO（2026-12-17 补充）**
+- `admin01 / staff123` 登录后进入「系统管理」控制台：审计事件（筛选 / 清理过期审计）与账号与权限（新建 / 编辑工作人员账号、角色、授权部门、启停、重置密码）。接口：`GET/POST /api/v1/platform/staff`、`PUT /api/v1/platform/staff/{id}`、`GET /api/v1/platform/staff/meta`、`POST /api/v1/platform/audit-events/cleanup`（均仅 ADMIN）。
+- 角色 / 部门变更在该账号下一次请求立即生效（`IdentityRefreshFilter` 每请求从 DB 刷新会话身份）；停用账号立即失效（后续请求 401）；管理员不能停用/降级自己，系统至少保留一个启用的管理员。
+- SSO：`POST /api/v1/auth/sso/login {"ticket":"..."}`；服务端配置 `CAMPUS_SSO_VERIFY_URL`（或 `campus.sso.verify-url`）指向学校校验服务（POST `{"ticket":...}` → 200 `{username,name,kind?,id?}`，401/403/404 视为票据无效，超时/5xx→503）。未配置时返回 503，不默认放行；工作人员角色与部门以本系统 `staff_account` 为准。
+- 审计保留：`campus.audit.retention-days=180`（候选）、`campus.audit.cleanup-cron=0 30 3 * * *`；清理动作写入 `AUDIT_RETENTION_CLEANED` 审计。
 
 ## 目录索引
 
