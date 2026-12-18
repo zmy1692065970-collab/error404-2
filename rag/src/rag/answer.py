@@ -63,6 +63,33 @@ def generate(question: str, contexts: list[tuple[str, str]], model: str | None =
     }
 
 
+async def stream_generate(question: str, contexts: list[tuple[str, str]], model: str | None = None):
+    """流式生成：先逐段产出 {"type": "token", "text": ...}，最后产出 {"type": "done", ...}。
+
+    模型连接失败时直接抛出 RagUnavailable，由 HTTP 层决定是否降级为模板回答。
+    """
+    started = time.perf_counter()
+    prompt = build_prompt(question, contexts)
+    parts: list[str] = []
+    async for chunk in chat(model).astream(prompt):
+        piece = chunk.content if isinstance(chunk.content, str) else ""
+        if piece:
+            parts.append(piece)
+            yield {"type": "token", "text": piece}
+    answer = "".join(parts).strip()
+    cited, dropped = parse_citations(answer, len(contexts))
+    if dropped:
+        answer = strip_invalid_citations(answer, len(contexts))
+    yield {
+        "type": "done",
+        "answer": answer,
+        "cited": cited,
+        "mode": "rag",
+        "model": model or SETTINGS.model,
+        "latencyMs": int((time.perf_counter() - started) * 1000),
+    }
+
+
 def template_answer(question: str, contexts: list[tuple[str, str]]) -> dict:
     """模型不可用时的兜底：直接给最相关片段 + 来源编号。"""
     title, text = contexts[0]

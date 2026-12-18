@@ -21,9 +21,9 @@ function submitDetail() {
 
 <template>
   <article class="reply chat-reply">
-    <div class="meta"><small>{{ resultNames[item.kind] }}</small><time :datetime="item.answeredAt">{{ timeFormat.format(new Date(item.answeredAt)) }}</time></div>
+    <div class="meta"><small>{{ item.streaming ? '正在生成答复' : resultNames[item.kind] }}</small><time v-if="!item.streaming" :datetime="item.answeredAt">{{ timeFormat.format(new Date(item.answeredAt)) }}</time></div>
     <h2>{{ transferText }}</h2>
-    <p>{{ item.answer }}</p>
+    <p :aria-busy="item.streaming || undefined">{{ item.answer }}<span v-if="item.streaming" class="streaming-caret" aria-hidden="true">▍</span></p>
     <dl v-if="item.evidence" class="citation">
       <div><dt>{{ historical ? '答复时引用' : '资料来源' }}</dt><dd>{{ item.evidence.title }}</dd></div>
       <div><dt>版本</dt><dd>{{ item.evidence.version }}</dd></div>
@@ -32,7 +32,7 @@ function submitDetail() {
     <div v-if="item.contextQuestion" class="choices"><span>{{ item.kind === 'CLARIFY' ? '选择校区' : '更正校区' }}</span>
       <button v-for="campus in ['东校区','西校区']" :key="campus" :disabled="busy || campus === item.evidence?.scope" @click="$emit('choose', campus, item.id)">{{ campus }}</button>
     </div>
-    <div v-if="item.evidence" class="feedback">
+    <div v-if="!item.streaming && item.evidence" class="feedback">
       <div class="choices"><span>回答反馈</span>
         <button v-for="(label, value) in votes" :key="value" :aria-pressed="item.feedback === value" :disabled="busy" @click="$emit('vote', item, value)">{{ label }}</button>
       </div>
@@ -52,7 +52,7 @@ function submitDetail() {
         </div>
       </div>
     </div>
-    <button v-else class="link" :disabled="busy" @click="$emit('transfer', transferText)">转人工咨询 →</button>
+    <button v-else-if="!item.streaming" class="link" :disabled="busy" @click="$emit('transfer', transferText)">转人工咨询 →</button>
   </article>
 </template>
 
@@ -76,4 +76,6 @@ time,.choices span,dt { font-size:.83rem; color:#6b7c99 }
 .detail-foot p { margin:0; font-size:.75rem; color:#8b98b0 }
 .save-detail { border:1px solid #cbd9f3; background:#fff; color:#3b6ef5; border-radius:999px; padding:5px 14px; font-size:.8rem; font-weight:600; white-space:nowrap }
 .save-detail:hover:enabled { background:#eef4ff; border-color:#9cb8f5 }
+.streaming-caret { margin-left:2px; color:#3b6ef5; animation:caret-blink 1s steps(2, start) infinite }
+@keyframes caret-blink { to { visibility:hidden } }
 </style>

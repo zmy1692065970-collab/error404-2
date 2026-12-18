@@ -98,4 +98,30 @@ class ChatFlowTest {
                 .andExpect(status().isNoContent());
         api.perform(get("/api/v1/questions").session(session)).andExpect(jsonPath("$[0].feedbackDetail").doesNotExist());
     }
+
+    @Test void streamingQuestionEmitsTokenAndDoneEventsAndPersistsHistory() throws Exception {
+        var session = student();
+        var result = api.perform(post("/api/v1/questions/stream").session(session)
+                        .accept(org.springframework.http.MediaType.TEXT_EVENT_STREAM)
+                        .contentType("application/json")
+                        .content(json.writeValueAsBytes(Map.of("text", "学生证怎么补办"))))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+        api.perform(asyncDispatch(result)).andExpect(status().isOk());
+        String body = result.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(body.contains("data: {") && body.contains("\"type\":\"token\""), body);
+        assertTrue(body.contains("先联系所在院系"), body);
+        assertTrue(body.contains("\"type\":\"done\""), body);
+        assertTrue(body.contains("\"kind\":\"ANSWERED\""), body);
+        api.perform(get("/api/v1/questions").session(session)).andExpect(jsonPath("$[0].text").value("学生证怎么补办"));
+    }
+
+    @Test void streamingRequiresLoginAndValidBody() throws Exception {
+        api.perform(post("/api/v1/questions/stream").contentType("application/json")
+                        .content(json.writeValueAsBytes(Map.of("text", "学生证怎么补办"))))
+                .andExpect(status().isUnauthorized());
+        api.perform(post("/api/v1/questions/stream").session(student()).contentType("application/json")
+                        .content(json.writeValueAsBytes(Map.of("text", "   "))))
+                .andExpect(status().isBadRequest());
+    }
 }

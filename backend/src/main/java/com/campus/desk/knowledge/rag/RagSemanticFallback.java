@@ -4,6 +4,8 @@ import com.campus.desk.knowledge.PublishedGuides.Evidence;
 import com.campus.desk.knowledge.SemanticFallback;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -25,6 +27,11 @@ public class RagSemanticFallback implements SemanticFallback {
 
     @Override
     public Optional<Evidence> answer(String question) {
+        return answer(question, null);
+    }
+
+    @Override
+    public Optional<Evidence> answer(String question, Consumer<String> onToken) {
         if (!gateway.enabled()) {
             return Optional.empty();
         }
@@ -43,17 +50,36 @@ public class RagSemanticFallback implements SemanticFallback {
         List<RagGateway.Context> contexts = hits.stream()
             .map(hit -> new RagGateway.Context(hit.versionId(), hit.title(), stripHeader(hit.text())))
             .toList();
+        AtomicBoolean emitted = new AtomicBoolean(false);
+        Consumer<String> tokens = token -> {
+            if (token != null && !token.isEmpty()) {
+                emitted.set(true);
+                if (onToken != null) {
+                    onToken.accept(token);
+                }
+            }
+        };
         String text;
         try {
-            text = gateway.answer(question, contexts).answer();
+            text = gateway.answerStream(question, contexts, tokens).answer();
         } catch (RagUnavailableException e) {
+            if (emitted.get()) {
+                // 已经流出一部分内容后失败：不再拼接检索原文，交给上层按无证据处理
+                log.warn("流式生成中途失败: {}", e.getMessage());
+                return Optional.empty();
+            }
             // 生成失败但检索有命中：直接返回命中的原文，避免整段问答失联，也不引入未提供的说法
             log.warn("生成失败，改用检索原文: {}", e.getMessage());
             text = excerpt;
+            tokens.accept(text);
         }
         if (text == null || text.isBlank()) {
             return Optional.empty();
         }
+        return Optional.of(toEvidence(top, text));
+    }
+
+    private Evidence toEvidence(RagGateway.Hit top, String text) {
         String versionNo = "v1.0";
         String applicability = "各校区学生";
         try {
@@ -72,8 +98,7 @@ public class RagSemanticFallback implements SemanticFallback {
         } catch (RuntimeException e) {
             log.debug("读取版本元数据失败，使用默认展示值: {}", e.getMessage());
         }
-        return Optional.of(new Evidence("知识库 · " + top.title(), versionNo, applicability,
-            truncate(text.strip())));
+        return new Evidence("知识库 · " + top.title(), versionNo, applicability, truncate(text.strip()));
     }
 
     /** 入库时片段带「【分类｜标题】」首行，展示与喂模型前去掉，避免回答里混进内部标记。 */

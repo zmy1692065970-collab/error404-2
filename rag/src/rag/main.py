@@ -1,14 +1,16 @@
-"""RAG 侧车 HTTP 接口：/health /ingest /delete /search /answer。"""
+"""RAG 侧车 HTTP 接口：/health /ingest /delete /search /answer /answer/stream。"""
 
 from __future__ import annotations
 
+import json
 import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import StreamingResponse
 
 from . import store
-from .answer import generate, template_answer
+from .answer import generate, parse_citations, stream_generate, strip_invalid_citations, template_answer
 from .config import SETTINGS
 from .db import RagDbError, count_chunks, ensure_schema
 from .embedding import RagUnavailable, ollama_ready
@@ -109,3 +111,46 @@ def answer(request: AnswerRequest) -> AnswerResponse:
         log.warning("生成失败，转模板降级：%s", exc)
         result = template_answer(request.question, contexts)
     return AnswerResponse(**result)
+
+
+def _sse(event: dict) -> str:
+    return f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+
+
+@app.post("/answer/stream")
+async def answer_stream(request: AnswerRequest) -> StreamingResponse:
+    """SSE 流式回答：data 行为 {"type":"token","text":...} … {"type":"done",...}。"""
+    contexts = [(ctx.title or "", ctx.text) for ctx in request.contexts]
+
+    async def events():
+        emitted: list[str] = []
+        try:
+            async for event in stream_generate(request.question, contexts):
+                if event.get("type") == "token":
+                    emitted.append(event.get("text", ""))
+                yield _sse(event)
+        except Exception as exc:  # noqa: BLE001 - 流中异常统一降级，不能泄漏堆栈
+            log.warning("流式生成失败：%s", exc)
+            if not emitted:
+                fallback = template_answer(request.question, contexts)
+                yield _sse({"type": "token", "text": fallback["answer"]})
+                yield _sse({"type": "done", **fallback})
+            else:
+                partial = "".join(emitted).strip()
+                cited, dropped = parse_citations(partial, len(contexts))
+                if dropped:
+                    partial = strip_invalid_citations(partial, len(contexts))
+                yield _sse({
+                    "type": "done",
+                    "answer": partial,
+                    "cited": cited,
+                    "mode": "rag-partial",
+                    "model": SETTINGS.model,
+                    "latencyMs": 0,
+                })
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )

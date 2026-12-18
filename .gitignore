@@ -17,3 +17,6 @@ rag/.venv/
 **/__pycache__/
 *.pyc
 rag/.pytest_cache/
+
+# 本地临时资料、e2e 输出与日志
+.local/

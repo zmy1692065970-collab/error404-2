@@ -65,4 +65,52 @@ class RagSemanticFallbackTest {
         var fallback = new RagSemanticFallback(gateway(false, new RagGateway.Hit[] {hit()}, false), db());
         assertTrue(fallback.answer("校园卡不见了").isEmpty());
     }
+
+    @Test void streamingTokensAreForwardedAndEvidenceMatchesFinalAnswer() {
+        RagGateway streaming = new RagGateway() {
+            @Override public boolean enabled() { return true; }
+            @Override public boolean healthy() { return true; }
+            @Override public List<Hit> search(String query) { return List.of(hit()); }
+            @Override public Answer answer(String question, List<Context> contexts) { throw new AssertionError("应走流式"); }
+            @Override public Answer answerStream(String question, List<Context> contexts,
+                                                 java.util.function.Consumer<String> onToken) {
+                onToken.accept("先挂失");
+                onToken.accept("再补卡[1]");
+                return new Answer("先挂失再补卡[1]", List.of(1), "rag", 120);
+            }
+            @Override public IngestResult ingest(KnowledgeVersion version) { return new IngestResult(1, false); }
+            @Override public void delete(String versionId) { }
+        };
+        var tokens = new java.util.ArrayList<String>();
+        var evidence = new RagSemanticFallback(streaming, db()).answer("校园卡不见了", tokens::add).orElseThrow();
+        assertEquals(java.util.List.of("先挂失", "再补卡[1]"), tokens);
+        assertTrue(evidence.body().startsWith("先挂失再补卡"));
+    }
+
+    @Test void failureAfterTokensMeansNoEvidenceInsteadOfMixingExcerpt() {
+        RagGateway failing = new RagGateway() {
+            @Override public boolean enabled() { return true; }
+            @Override public boolean healthy() { return true; }
+            @Override public List<Hit> search(String query) { return List.of(hit()); }
+            @Override public Answer answer(String question, List<Context> contexts) { throw new AssertionError("应走流式"); }
+            @Override public Answer answerStream(String question, List<Context> contexts,
+                                                 java.util.function.Consumer<String> onToken) {
+                onToken.accept("先挂失");
+                throw new RagUnavailableException("stream 503");
+            }
+            @Override public IngestResult ingest(KnowledgeVersion version) { return new IngestResult(1, false); }
+            @Override public void delete(String versionId) { }
+        };
+        var tokens = new java.util.ArrayList<String>();
+        assertTrue(new RagSemanticFallback(failing, db()).answer("校园卡不见了", tokens::add).isEmpty());
+        assertEquals(java.util.List.of("先挂失"), tokens);
+    }
+
+    @Test void defaultGatewayStreamEmitsWholeAnswerOnce() {
+        var tokens = new java.util.ArrayList<String>();
+        RagGateway simple = gateway(true, new RagGateway.Hit[] {hit()}, false);
+        RagGateway.Answer answer = simple.answerStream("校园卡不见了", List.of(), tokens::add);
+        assertEquals("生成的回答[1]", answer.answer());
+        assertEquals(java.util.List.of("生成的回答[1]"), tokens);
+    }
 }

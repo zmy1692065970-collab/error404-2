@@ -14,6 +14,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
+import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -97,6 +99,64 @@ public class HttpRagGateway implements RagGateway {
 
     @Override
     public Answer answer(String question, List<Context> contexts) {
+        JsonNode body = post("/answer", answerPayload(question, contexts), answerTimeout);
+        return toAnswer(body);
+    }
+
+    @Override
+    public Answer answerStream(String question, List<Context> contexts, Consumer<String> onToken) {
+        if (!enabled) {
+            throw new RagUnavailableException("RAG 未启用");
+        }
+        try {
+            String body = json.writeValueAsString(answerPayload(question, contexts));
+            HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + "/answer/stream"))
+                .timeout(answerTimeout)
+                .header("Content-Type", "application/json; charset=utf-8")
+                .header("Accept", "text/event-stream")
+                .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
+                .build();
+            HttpResponse<Stream<String>> response = http.send(request, HttpResponse.BodyHandlers.ofLines());
+            if (response.statusCode() >= 400) {
+                String error;
+                try (Stream<String> lines = response.body()) {
+                    error = lines.collect(java.util.stream.Collectors.joining("\n"));
+                }
+                throw new RagUnavailableException("/answer/stream 返回 HTTP " + response.statusCode() + ": " + error);
+            }
+            JsonNode done = null;
+            try (Stream<String> lines = response.body()) {
+                for (String line : (Iterable<String>) lines::iterator) {
+                    if (line == null || !line.startsWith("data:")) {
+                        continue;
+                    }
+                    String data = line.substring(5).strip();
+                    if (data.isEmpty()) {
+                        continue;
+                    }
+                    JsonNode event = json.readTree(data);
+                    String type = event.path("type").asText();
+                    if ("token".equals(type)) {
+                        String text = event.path("text").asText("");
+                        if (!text.isEmpty() && onToken != null) {
+                            onToken.accept(text);
+                        }
+                    } else if ("done".equals(type)) {
+                        done = event;
+                    }
+                }
+            }
+            if (done == null) {
+                throw new RagUnavailableException("/answer/stream 未收到完成事件");
+            }
+            return toAnswer(done);
+        } catch (IOException | InterruptedException e) {
+            reinterrupt(e);
+            throw new RagUnavailableException("/answer/stream 调用失败: " + e.getMessage(), e);
+        }
+    }
+
+    private static Map<String, Object> answerPayload(String question, List<Context> contexts) {
         List<Map<String, Object>> payloadContexts = new ArrayList<>();
         for (Context context : contexts) {
             payloadContexts.add(Map.of(
@@ -107,7 +167,10 @@ public class HttpRagGateway implements RagGateway {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("question", question);
         payload.put("contexts", payloadContexts);
-        JsonNode body = post("/answer", payload, answerTimeout);
+        return payload;
+    }
+
+    private Answer toAnswer(JsonNode body) {
         List<Integer> cited = new ArrayList<>();
         for (JsonNode node : body.path("cited")) {
             cited.add(node.asInt());

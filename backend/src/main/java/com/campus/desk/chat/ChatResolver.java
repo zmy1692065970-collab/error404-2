@@ -5,6 +5,8 @@ import com.campus.desk.knowledge.PublishedGuides.Evidence;
 import com.campus.desk.knowledge.SemanticFallback;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
+import java.util.function.Consumer;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -19,13 +21,19 @@ class ChatResolver {
     }
 
     Result resolve(String text, String previousQuestion, Instant now) {
+        return resolve(text, previousQuestion, now, null);
+    }
+
+    /** 流式版本：answer 文本逐段回调 onToken（确定性口径一次回调整段，语义兜底随模型逐段回调）。 */
+    Result resolve(String text, String previousQuestion, Instant now, Consumer<String> onToken) {
+        Consumer<String> tokens = onToken == null ? token -> {} : onToken;
         String q = normalize(text);
         if (q.matches(".*(查|查询|查看|看看|告诉我|帮我).*(我的|本人)?(余额|成绩|审批结果|资格结果).*")) {
-            return message("OUT_OF_SCOPE", "我只能提供办事指引，无法查询个人账户或审批结果。需要协助时，可以转人工咨询。");
+            return send(message("OUT_OF_SCOPE", "我只能提供办事指引，无法查询个人账户或审批结果。需要协助时，可以转人工咨询。"), tokens);
         }
         String campus = null;
         if (q.equals("东校区") || q.equals("西校区")) {
-            if (previousQuestion == null) return noEvidence();
+            if (previousQuestion == null) return send(noEvidence(), tokens);
             campus = q;
             q = normalize(previousQuestion).replace("东校区", "").replace("西校区", "");
         } else if (q.contains("东校区") != q.contains("西校区")) {
@@ -33,25 +41,25 @@ class ChatResolver {
             q = q.replace(campus, "");
         }
         String topic = topic(q);
-        if (topic == null) return withFallback(text);
+        if (topic == null) return withFallback(text, tokens);
         boolean needsCampus = topic.equals("CARD_DESK");
         String context = needsCampus ? (previousQuestion != null && (text.equals("东校区") || text.equals("西校区")) ? previousQuestion : text) : null;
         List<Evidence> available;
         try {
             available = guides.forTopic(topic, now);
         } catch (RuntimeException unavailable) {
-            return message("UNAVAILABLE", "知识服务暂时无法读取资料。请稍后重试，或转人工咨询。");
+            return send(message("UNAVAILABLE", "知识服务暂时无法读取资料。请稍后重试，或转人工咨询。"), tokens);
         }
-        if (available.isEmpty()) return withFallback(text);
+        if (available.isEmpty()) return withFallback(text, tokens);
         if (needsCampus && campus == null) {
-            return new Result("CLARIFY", "两个演示校区的补办地点不同。请选择你需要咨询的校区。", null, context);
+            return send(new Result("CLARIFY", "两个演示校区的补办地点不同。请选择你需要咨询的校区。", null, context), tokens);
         }
         String scope = campus;
         var matching = available.stream().filter(e -> e.scope().equals("各校区学生") || e.scope().equals(scope)).distinct().toList();
-        if (matching.isEmpty()) return noEvidence();
-        if (matching.size() > 1) return message("CONFLICT", "当前有多条适用资料，无法确认应采用哪一条。请转人工核实。");
+        if (matching.isEmpty()) return send(noEvidence(), tokens);
+        if (matching.size() > 1) return send(message("CONFLICT", "当前有多条适用资料，无法确认应采用哪一条。请转人工核实。"), tokens);
         Evidence evidence = matching.get(0);
-        return new Result("ANSWERED", evidence.body(), evidence, context);
+        return send(new Result("ANSWERED", evidence.body(), evidence, context), tokens);
     }
 
     private static String normalize(String text) {
@@ -71,13 +79,22 @@ class ChatResolver {
     }
 
     /** 确定性规则没命中（或确有主题但无已发布资料）时，尝试本地模型的语义兜底。 */
-    private Result withFallback(String text) {
+    private Result withFallback(String text, Consumer<String> tokens) {
         // 收费、时限、电话、个人结果这类细节必须来自权威渠道，示例知识库不含这些事实，
         // 交给模型容易编造，因此语义兜底只接"怎么办/怎么办理"一类的流程问题。
-        if (asksForDetails(normalize(text))) return noEvidence();
-        return fallback.answer(text)
-                .map(evidence -> new Result("ANSWERED", evidence.body(), evidence, null))
-                .orElseGet(ChatResolver::noEvidence);
+        if (asksForDetails(normalize(text))) return send(noEvidence(), tokens);
+        Optional<Evidence> evidence = fallback.answer(text, tokens);
+        if (evidence.isPresent()) {
+            return new Result("ANSWERED", evidence.get().body(), evidence.get(), null);
+        }
+        return send(noEvidence(), tokens);
+    }
+
+    private static Result send(Result result, Consumer<String> tokens) {
+        if (result.answer() != null && !result.answer().isEmpty()) {
+            tokens.accept(result.answer());
+        }
+        return result;
     }
 
     private static boolean asksForDetails(String q) {

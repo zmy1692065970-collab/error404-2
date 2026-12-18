@@ -2,7 +2,7 @@
 import { ref, watch } from 'vue'
 import { topics } from '../knowledge/module.js'
 
-import { askQuestion, readHistory, saveFeedback } from './module.js'
+import { askQuestion, askQuestionStream, readHistory, saveFeedback } from './module.js'
 import AnswerCard from './AnswerCard.vue'
 
 const props = defineProps({ page: String })
@@ -34,10 +34,32 @@ function ask(text, parent = null) {
   if (!question || busy.value) return
   const replyTo = parent ?? (turns.value[0]?.contextQuestion && ['东校区','西校区'].includes(question) ? turns.value[0].id : null)
   return run(async () => {
-    const answer = await askQuestion(question, replyTo)
-    turns.value.unshift(answer)
-    draft.value = ''
-    if (props.page === '问答记录') emit('navigate','在线问答')
+    const turn = { id: 'stream-' + Date.now(), text: question, answer: '', kind: 'ANSWERED', answeredAt: new Date().toISOString(), streaming: true, contextQuestion: null, evidence: null }
+    turns.value.unshift(turn)
+    let completed = false
+    try {
+      let received = false
+      try {
+        const answer = await askQuestionStream(question, replyTo, { onToken: piece => { received = true; turn.answer += piece } })
+        const index = turns.value.findIndex(item => item.id === turn.id)
+        if (index >= 0) turns.value.splice(index, 1, answer)
+        completed = true
+      } catch (streamFailure) {
+        // 已开始输出内容时说明答复可能只剩一半，不能悄悄重发再换一份答案；直接提示核对。
+        if (received) throw streamFailure
+        const answer = await askQuestion(question, replyTo)
+        const index = turns.value.findIndex(item => item.id === turn.id)
+        if (index >= 0) turns.value.splice(index, 1, answer)
+        completed = true
+      }
+      draft.value = ''
+      if (props.page === '问答记录') emit('navigate','在线问答')
+    } finally {
+      if (!completed) {
+        const index = turns.value.findIndex(item => item.id === turn.id)
+        if (index >= 0) turns.value.splice(index, 1)
+      }
+    }
   }, '未能确认问答已保存，请到问答记录核对，或稍后重试。')
 }
 function vote(item, value) {

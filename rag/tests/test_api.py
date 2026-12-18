@@ -65,3 +65,45 @@ def test_answer_falls_back_to_template_when_model_down(client, monkeypatch):
     assert body["mode"] == "template"
     assert body["cited"] == [1]
     assert "先挂失" in body["answer"]
+
+
+def _stream_events(client):
+    with client.stream(
+        "POST",
+        "/answer/stream",
+        json={"question": "校园卡丢了怎么办", "contexts": [{"versionId": "v1", "title": "校园卡", "text": "【校园卡】\n先挂失"}]},
+    ) as resp:
+        assert resp.status_code == 200
+        assert resp.headers["content-type"].startswith("text/event-stream")
+        payloads = [line[6:] for line in resp.iter_lines() if line.startswith("data: ")]
+    import json
+
+    return [json.loads(p) for p in payloads]
+
+
+def test_answer_stream_emits_tokens_then_done(client, monkeypatch):
+    async def fake_stream(question, contexts):
+        yield {"type": "token", "text": "先挂失"}
+        yield {"type": "token", "text": "再补卡[1]"}
+        yield {"type": "done", "answer": "先挂失再补卡[1]", "cited": [1], "mode": "rag", "model": "m", "latencyMs": 10}
+
+    monkeypatch.setattr(main, "stream_generate", fake_stream)
+    events = _stream_events(client)
+    assert [e["type"] for e in events] == ["token", "token", "done"]
+    assert "".join(e["text"] for e in events if e["type"] == "token") == "先挂失再补卡[1]"
+    assert events[-1]["answer"] == "先挂失再补卡[1]"
+    assert events[-1]["cited"] == [1]
+
+
+def test_answer_stream_falls_back_to_template_when_model_down(client, monkeypatch):
+    async def boom(question, contexts):
+        from rag.embedding import RagUnavailable
+
+        raise RagUnavailable("ollama down")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(main, "stream_generate", boom)
+    events = _stream_events(client)
+    assert [e["type"] for e in events] == ["token", "done"]
+    assert events[-1]["mode"] == "template"
+    assert "[1]" in events[-1]["answer"]

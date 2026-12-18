@@ -21,3 +21,25 @@ export function listTickets() {
 export function listDepartmentTickets() {
   return api('tickets/staff')
 }
+
+/** 咨询单详情：返回 { ticket, messages }；学生本人或授权部门客服可读。 */
+export function getTicket(id) {
+  return api('tickets/' + encodeURIComponent(id))
+}
+
+/** 发送消息：学生追问或客服回复，身份由登录会话决定。 */
+export function sendTicketMessage(id, body) {
+  return api('tickets/' + encodeURIComponent(id) + '/messages', { body })
+}
+
+export function acceptTicket(id) {
+  return api('tickets/' + encodeURIComponent(id) + '/accept', {})
+}
+
+export function closeTicket(id) {
+  return api('tickets/' + encodeURIComponent(id) + '/close', {})
+}
+
+export function reopenTicket(id) {
+  return api('tickets/' + encodeURIComponent(id) + '/reopen', {})
+}

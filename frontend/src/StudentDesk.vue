@@ -3,7 +3,7 @@ import { ref } from 'vue'
 
 import { api } from './modules/platform/module.js'
 import ChatPanel from './modules/chat/ChatPanel.vue'
-import { createTicket, departmentOptions, listTickets } from './modules/tickets/module.js'
+import { closeTicket, createTicket, departmentOptions, getTicket, listTickets, reopenTicket, sendTicketMessage } from './modules/tickets/module.js'
 
 defineProps({ student: Object })
 const emit = defineEmits(['logout'])
@@ -13,6 +13,7 @@ const summary = ref(''), department = ref('学生事务中心'), consent = ref(f
 const summaryInput = ref(null)
 const chatBusy = ref(false), tickets = ref([])
 const busy = ref(false), error = ref(''), notice = ref('')
+const activeTicket = ref(null), activeMessages = ref([]), replyDraft = ref(''), ticketBusy = ref(false), ticketError = ref('')
 
 const timeFormat = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
 
@@ -53,12 +54,51 @@ function shortId(id) {
   return String(id || '').slice(0, 8).toUpperCase()
 }
 function statusTone(status) {
-  if (status === '已解决' || status === '已完成') return 'done'
-  if (status === '已受理' || status === '处理中') return 'active'
+  if (status === '已关闭' || status === '已解决' || status === '已完成') return 'done'
+  if (status === '已受理' || status === '处理中' || status === '已回复') return 'active'
   return 'waiting'
 }
 function focusComposer() {
   summaryInput.value?.focus()
+}
+
+async function openTicket(ticket) {
+  if (ticketBusy.value) return
+  ticketBusy.value = true; ticketError.value = ''
+  try {
+    const detail = await getTicket(ticket.id)
+    activeTicket.value = detail.ticket; activeMessages.value = detail.messages
+    replyDraft.value = ''
+  } catch (failure) {
+    ticketError.value = failure.message || '暂时无法读取咨询单，请稍后重试。'
+  } finally { ticketBusy.value = false }
+}
+function closeDetail() {
+  if (ticketBusy.value) return
+  activeTicket.value = null; activeMessages.value = []; ticketError.value = ''
+}
+async function refreshTicket() {
+  if (!activeTicket.value) return
+  const detail = await getTicket(activeTicket.value.id)
+  activeTicket.value = detail.ticket; activeMessages.value = detail.messages
+  const index = tickets.value.findIndex(item => item.id === detail.ticket.id)
+  if (index >= 0) tickets.value.splice(index, 1, detail.ticket)
+}
+async function ticketAction(action) {
+  if (!activeTicket.value || ticketBusy.value) return
+  ticketBusy.value = true; ticketError.value = ''
+  try { await action() } catch (failure) {
+    ticketError.value = failure.message || '操作未成功，请稍后重试。'
+  } finally { ticketBusy.value = false }
+}
+function sendReply() {
+  const body = replyDraft.value.trim()
+  if (!body) return
+  ticketAction(async () => {
+    await sendTicketMessage(activeTicket.value.id, body)
+    replyDraft.value = ''
+    await refreshTicket()
+  })
 }
 </script>
 
@@ -163,7 +203,7 @@ function focusComposer() {
                 </div>
                 <p class="ticket-dept">{{ t.department }}</p>
                 <h3>{{ t.text }}</h3>
-                <footer><span>咨询单编号</span><code>{{ shortId(t.id) }}</code></footer>
+                <footer><span>咨询单编号</span><code>{{ shortId(t.id) }}</code><button type="button" class="ticket-open" :disabled="busy || ticketBusy" @click="openTicket(t)">查看进展与回复 →</button></footer>
               </article>
             </div>
 
@@ -178,6 +218,39 @@ function focusComposer() {
             </div>
           </aside>
         </div>
+      </div>
+
+      <div v-if="activeTicket" class="ticket-modal" role="dialog" aria-modal="true" aria-labelledby="ticket-dialog-title" @click.self="closeDetail">
+        <section class="ticket-dialog">
+          <header class="dialog-head">
+            <div>
+              <p class="dialog-kicker">{{ activeTicket.department }} · 咨询单 {{ shortId(activeTicket.id) }}</p>
+              <h2 id="ticket-dialog-title">{{ activeTicket.text }}</h2>
+              <p class="dialog-meta"><span class="ticket-status" :class="statusTone(activeTicket.status)"><i aria-hidden="true"></i>{{ activeTicket.status }}</span><span>{{ formatTime(activeTicket.createdAt) }}</span></p>
+            </div>
+            <button type="button" class="dialog-close" aria-label="关闭" :disabled="ticketBusy" @click="closeDetail">×</button>
+          </header>
+          <p v-if="ticketError" role="alert" class="dialog-error">{{ ticketError }}</p>
+          <div class="dialog-messages" aria-live="polite">
+            <p v-if="!activeMessages.length" class="dialog-empty">客服还没有回复。你可以继续补充信息，回复会显示在这里。</p>
+            <article v-for="m in activeMessages" :key="m.id" class="dialog-message" :class="m.authorKind === 'AGENT' ? 'from-agent' : 'from-student'">
+              <header><strong>{{ m.authorKind === 'AGENT' ? `${m.authorName || '客服'} · 客服` : '我' }}</strong><time :datetime="m.createdAt">{{ formatTime(m.createdAt) }}</time></header>
+              <p>{{ m.body }}</p>
+            </article>
+          </div>
+          <div class="dialog-actions">
+            <button v-if="activeTicket.status !== '已关闭'" type="button" class="dialog-btn" :disabled="ticketBusy" @click="ticketAction(async () => { await closeTicket(activeTicket.id); await refreshTicket(); notice = '已将咨询单标记为已解决。' })">确认已解决</button>
+            <button v-else type="button" class="dialog-btn" :disabled="ticketBusy" @click="ticketAction(async () => { await reopenTicket(activeTicket.id); await refreshTicket(); notice = '已重新开启咨询单。' })">重新开启</button>
+          </div>
+          <form class="dialog-composer" @submit.prevent="sendReply">
+            <label for="ticket-reply">补充说明</label>
+            <textarea id="ticket-reply" v-model="replyDraft" :disabled="ticketBusy || activeTicket.status === '已关闭'" maxlength="1000" rows="2" :placeholder="activeTicket.status === '已关闭' ? '咨询单已关闭，重新开启后可继续补充。' : '补充时间、地点或新的情况…'"></textarea>
+            <div class="dialog-composer-foot">
+              <small>{{ replyDraft.length }} / 1000</small>
+              <button type="submit" class="dialog-send" :disabled="ticketBusy || !replyDraft.trim() || activeTicket.status === '已关闭'">{{ ticketBusy ? '发送中…' : '发送' }}</button>
+            </div>
+          </form>
+        </section>
       </div>
     </template>
   </main></div>
@@ -293,6 +366,35 @@ function focusComposer() {
 .side-tip p { margin: 2px 0 0; color: #8999b2; font-size: .69rem; line-height: 1.65; }
 .side-foot { display: flex; align-items: flex-start; gap: 7px; margin-top: auto; padding-top: 16px; color: #95a3b9; font-size: .68rem; line-height: 1.6; }
 .side-foot svg { flex: none; width: 13px; height: 13px; margin-top: 2px; color: #8ca3c8; }
+.ticket-open { margin-left: auto; border: 0; background: transparent; color: #3b6ef5; font-size: .7rem; font-weight: 650; padding: 0; }
+.ticket-open:hover:enabled { text-decoration: underline; }
+.ticket-modal { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 24px; background: #0f1e3cb8; backdrop-filter: blur(3px); }
+.ticket-dialog { width: min(620px, 100%); max-height: 86vh; display: flex; flex-direction: column; background: #fff; border-radius: 20px; box-shadow: 0 30px 70px #0b1c3d55; overflow: hidden; }
+.dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 22px 24px 16px; border-bottom: 1px solid #eef2f8; }
+.dialog-kicker { margin: 0 0 5px; color: #3b6ef5; font-size: .7rem; font-weight: 700; letter-spacing: .08em; }
+.dialog-head h2 { margin: 0; color: #16233f; font: 650 1.12rem/1.55 var(--serif); }
+.dialog-meta { display: flex; align-items: center; gap: 10px; margin: 9px 0 0; color: #93a0b7; font-size: .72rem; }
+.dialog-close { flex: none; width: 32px; height: 32px; border: 1px solid #dfe7f4; border-radius: 10px; background: #fff; color: #6b7c99; font-size: 1.1rem; line-height: 1; }
+.dialog-error { margin: 12px 24px 0; padding: 9px 12px; border: 1px solid #f3c2bc; border-radius: 9px; background: #fdf3f2; color: #b42318; font-size: .8rem; }
+.dialog-messages { flex: 1; display: flex; flex-direction: column; gap: 10px; padding: 18px 24px; overflow: auto; background: #f8faff; }
+.dialog-empty { margin: 12px 0; color: #8a98b2; font-size: .82rem; text-align: center; }
+.dialog-message { max-width: 86%; padding: 10px 13px; border: 1px solid #e2ebf8; border-radius: 13px; background: #fff; }
+.dialog-message.from-student { align-self: flex-end; background: #edf3ff; border-color: #d3e1ff; }
+.dialog-message header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+.dialog-message strong { color: #2c3e5c; font-size: .74rem; }
+.dialog-message time { color: #98a6bd; font-size: .66rem; }
+.dialog-message p { margin: 0; color: #253753; font-size: .86rem; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dialog-actions { display: flex; gap: 10px; padding: 14px 24px 0; border-top: 1px solid #eef2f8; }
+.dialog-btn { border: 1px solid #d5e0f2; background: #fff; color: #3c4f76; border-radius: 9px; padding: 7px 14px; font-size: .78rem; font-weight: 600; }
+.dialog-btn:hover:enabled { border-color: #7ea6f8; background: #f4f8ff; }
+.dialog-composer { padding: 12px 24px 20px; }
+.dialog-composer label { display: block; color: #44557a; font-size: .8rem; font-weight: 650; margin-bottom: 6px; }
+.dialog-composer textarea { width: 100%; resize: vertical; min-height: 64px; border: 1px solid #d7e1f1; border-radius: 11px; background: #fbfcff; color: #1c2b4a; padding: 10px 12px; font-size: .85rem; line-height: 1.65; }
+.dialog-composer textarea:focus { outline: none; border-color: #6b95fb; background: #fff; box-shadow: 0 0 0 3px #3b6ef521; }
+.dialog-composer-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
+.dialog-composer-foot small { color: #99a6bb; font-size: .69rem; }
+.dialog-send { border: 0; border-radius: 9px; padding: 8px 18px; background: linear-gradient(135deg, #3b6ef5, #5b86f7); color: #fff; font-size: .82rem; font-weight: 650; }
+.dialog-send:disabled { opacity: .55; }
 
 @media (max-width: 1280px) {
   .dept-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

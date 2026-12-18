@@ -74,7 +74,35 @@ POST /api/v1/questions 接收 text，可选 replyTo 指向本人需要澄清或�
 
 ## 接口与验证
 
-学生端通过 /api/v1/auth/register 和 /api/v1/auth/login 注册或登录，通过 /api/v1/auth/me 恢复会话，使用 /api/v1/auth/logout 退出。/api/v1/questions 与 /api/v1/tickets 均支持 POST 提交和 GET 查询本人账号的记录。人工咨询提交前需选择部门并确认共享；人工客服通过 `GET /api/v1/tickets/staff` 查看自己授权部门内的咨询单。课程演示包含四类校园事务的示例指南及常见问法，其他问题可转人工。客服受理、学校统一身份认证、正式校方资料和审核流程属于后续迭代。环境检查接口为 `GET /api/v1/health`。数据库查询成功时返回 HTTP 200 和 `{"database":"UP"}`，查询失败时返回 HTTP 503 和 `{"database":"DOWN"}`。
+学生端通过 /api/v1/auth/register 和 /api/v1/auth/login 注册或登录，通过 /api/v1/auth/me 恢复会话，使用 /api/v1/auth/logout 退出。/api/v1/questions 与 /api/v1/tickets 均支持 POST 提交和 GET 查询本人账号的记录。人工咨询提交前需选择部门并确认共享；人工客服通过 `GET /api/v1/tickets/staff` 查看自己授权部门内的咨询单。课程演示包含四类校园事务的示例指南及常见问法，其他问题可转人工。人工客服受理/回复/关闭/重新开启、知识审核发布与流式问答已经实现；学校统一身份认证与正式校方资料仍需接入。环境检查接口为 `GET /api/v1/health`。数据库查询成功时返回 HTTP 200 和 `{"database":"UP"}`，查询失败时返回 HTTP 503 和 `{"database":"DOWN"}`。
+
+### 流式问答（D）
+
+`POST /api/v1/questions/stream` 与 `POST /api/v1/questions` 接收相同的 `{text, replyTo?}` 请求体，响应为 `text/event-stream`（SSE），事件均为 `data: {json}` 帧：
+
+- `{"type":"token","text":"..."}`：逐段推送答复文本（确定性规则答复整段推送一次；语义兜底由 RAG 侧车 `/answer/stream` 逐段推送）；
+- `{"type":"done","answer":{...}}`：完整回答并已落库，字段与同步接口的 `Answer` 一致；
+- `{"type":"error","message":"回答生成失败，请稍后重试"}`：生成中途失败，不落库半截答案。
+
+前端在线问答优先走流式；若流式在收到任何 token 之前失败，会自动回退到普通问答接口，已有部分 token 时则报错并移除临时回答。需要登录，未登录 401，入参非法 400。
+
+### 人工咨询回复闭环（B 联动 D）
+
+- 学生：`POST /api/v1/tickets` 提交（需选择部门并 `consent=true`），`GET /api/v1/tickets` 查看自己的咨询单，`GET /api/v1/tickets/{id}` 查看详情与对话，`POST /api/v1/tickets/{id}/messages` 补充说明，`POST /api/v1/tickets/{id}/close` 确认已解决关闭，`POST /api/v1/tickets/{id}/reopen` 重新开启；
+- 客服（`AGENT`，只能处理授权部门）：`GET /api/v1/tickets/staff` 查看授权部门咨询单，`POST /api/v1/tickets/{id}/accept` 受理（待受理 → 处理中），`POST /api/v1/tickets/{id}/messages` 回复（已回复），非本部门 403；
+- 状态流转：待受理 → 处理中 → 已回复 →（学生）已关闭 →（学生）重新开启回到待受理；详情接口返回 `{ticket, messages[]}`，`messages[].authorKind` 区分学生与客服。
+
+## 一键回归与 CI
+
+在仓库根目录：
+
+- `.\dev.ps1 verify`（或 `.\scripts\verify.ps1`，可加 `-Only backend|frontend|rag`）：后端 `mvn test`、前端 `pnpm install --frozen-lockfile` + `pnpm build`、RAG `uv sync` + `uv run pytest -q`；
+- `.\dev.ps1 e2e`（或 `.\scripts\e2e.ps1 [-SkipRag] [-KeepServices]`）：自动拉起未运行的后端(18081)/前端(5174)/RAG(8011，可选)，运行 `scripts/e2e_smoke.py`，结束后停止本次启动的进程；
+- 直接运行冒烟脚本：`python scripts/e2e_smoke.py`（仅标准库；`API_BASE / RAG_BASE / WEB_BASE` 可覆盖地址，`SKIP_RAG=1` 跳过 RAG 检查；RAG 未启动时自动跳过）。
+
+`scripts/e2e_smoke.py` 覆盖：服务健康、未登录拦截、学生注册/登录、确定性规则问答（“校园卡丢了怎么办？”）、历史与反馈、流式 SSE token/done 一致性、知识运营闭环（建草稿→提交→自审 403→他人审核发布→下架）、工单闭环（提交→越权 403→受理→客服回复→学生补充→关闭→重新开启）与入参校验。
+
+GitHub Actions 工作流 `.github/workflows/ci.yml` 在每次 push/PR 时执行：后端测试、前端构建、RAG 测试，以及真实前后端 + `SKIP_RAG=1` 的端到端冒烟（不依赖 Docker/Ollama）。
 
 后端在 `backend/` 执行 `mvn test`。前端在 `frontend/` 执行 `pnpm install --frozen-lockfile` 后执行 `pnpm build`。
 
