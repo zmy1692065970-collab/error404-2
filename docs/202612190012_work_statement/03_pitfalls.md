@@ -10,5 +10,5 @@
 6. **审核自审拦截**：编辑与审批分离，自己提交的条目自己审核必须 403；冒烟里由 `staff01` 提交、`staff01` 审批断言 403、再由 `staff02` 审批通过。
 7. **RAG 未启用不影响知识发布**：后端日志会出现「RAG 未启用，跳过发布入库」，属预期降级；CI 的 e2e job 以 `SKIP_RAG=1` 跑冒烟，本地全量验证则需先起 `campus-pg` 容器（5433）、Ollama 与 rag 服务（8011）。
 8. **H2 文件库与部门迁移**：`backend/data/` 为 H2 文件库，重启保留数据；`schema.sql` 里对旧部门值做了 `UPDATE` 迁移（校园卡→校园卡服务中心等），旧数据不会出现未知部门。测试用内存库 `jdbc:h2:mem:testdesk`。
-9. **`.local/` 不入库**：本机临时脚本、e2e 日志放 `.local/e2e/`，已追加到 `.gitignore`；归档文件夹在项目根目录，按 skill 约定位于 `YYYYMMDDHHmm_work_statement/`。
+9. **`.local/` 不入库**：本机临时脚本、e2e 日志放 `.local/e2e/`，已追加到 `.gitignore`；工作归档文件夹统一放在 `docs/YYYYMMDDHHmm_work_statement/`。
 10. **Windows 上写文件编码**：`README.md`、`rag/README.md`、`application.properties` 等均为无 BOM UTF-8；PowerShell 5.1 控制台显示中文乱码不代表文件有问题，判断编码要看原始字节或 `-Encoding UTF8` 读取。
