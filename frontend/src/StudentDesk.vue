@@ -1,16 +1,19 @@
 <script setup>
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 
-import { api } from './modules/platform/module.js'
+import { api, studentProfile } from './modules/platform/module.js'
 import ChatPanel from './modules/chat/ChatPanel.vue'
 import { closeTicket, createTicket, departmentOptions, getTicket, listTickets, reopenTicket, sendTicketMessage, withdrawTicket } from './modules/tickets/module.js'
 import StudentOverview from './StudentOverview.vue'
+import StudentProfile from './StudentProfile.vue'
 
-defineProps({ student: Object })
+const props = defineProps({ student: Object })
 const emit = defineEmits(['logout'])
-const pages = ['服务首页', '在线问答', '问答记录', '人工咨询']
-const navMeta = { '服务首页': '概览与快捷入口', '在线问答': '查办事指引', '问答记录': '回看历史答复', '人工咨询': '部门跟进处理' }
+const pages = ['服务首页', '在线问答', '问答记录', '人工咨询', '个人资料']
+const navMeta = { '服务首页': '概览与快捷入口', '在线问答': '查办事指引', '问答记录': '回看历史答复', '人工咨询': '部门跟进处理', '个人资料': '姓名与学籍信息' }
 const page = ref(pages[0])
+const emptyProfile = () => ({ name: '', studentNo: '', gender: '', grade: '', education: '', major: '', college: '' })
+const profile = ref(emptyProfile())
 const summary = ref(''), department = ref('学生事务中心'), consent = ref(false)
 const summaryInput = ref(null)
 const chatRef = ref(null)
@@ -24,6 +27,7 @@ let ticketRequestId = '', ticketRequestSignature = ''
 const timeFormat = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
 const todayLabel = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' }).format(new Date())
 const openTicketCount = computed(() => tickets.value.filter(ticket => !isTerminal(ticket.status)).length)
+const displayName = computed(() => profile.value.name?.trim() || props.student.username)
 const ticketFilters = computed(() => {
   const counts = {}
   for (const ticket of tickets.value) counts[ticket.status] = (counts[ticket.status] || 0) + 1
@@ -47,12 +51,24 @@ async function run(action) {
     error.value = '服务暂时无法连接，请稍后重试。'
   } finally { busy.value = false }
 }
+async function loadProfile() {
+  try {
+    profile.value = { ...emptyProfile(), ...(await studentProfile.get()) }
+  } catch {
+    /* 资料加载失败不阻塞服务台；个人资料页保存时会返回具体错误 */
+  }
+}
+function applyProfile(saved) {
+  profile.value = { ...emptyProfile(), ...profile.value, ...saved }
+}
+onMounted(loadProfile)
 async function logout() {
   await run(async () => { await api('auth/logout', {}); emit('logout') })
 }
 function navigate(next) {
   if (busy.value) return
   page.value = next; notice.value = ''; error.value = ''
+  if (next === '个人资料') loadProfile()
   if (next === '人工咨询') run(async () => {
     tickets.value = await listTickets()
     if (ticketFilter.value !== '全部' && !tickets.value.some(ticket => ticket.status === ticketFilter.value)) ticketFilter.value = '全部'
@@ -192,7 +208,8 @@ function reopenActiveTicket() {
             <svg v-if="p === '服务首页'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 10.5 8.5-7 8.5 7"/><path d="M5.5 9v10.5h13V9M9.5 19.5v-6h5v6"/></svg>
             <svg v-else-if="p === '在线问答'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 11.5a8.2 8.2 0 0 1-8.4 8.1H4l-1.8.9 1.2-3.7A8.2 8.3 0 1 1 20.5 11.5Z"/><path d="M8 11.5h.01M12 11.5h.01M16 11.5h.01"/></svg>
             <svg v-else-if="p === '问答记录'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h9L20 7.5v11a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 18.5v-13Z"/><path d="M15 3v5h5M8 12h8M8 16h5"/></svg>
-            <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m4 7 8 5.5L20 7"/></svg>
+            <svg v-else-if="p === '人工咨询'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m4 7 8 5.5L20 7"/></svg>
+            <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.8"/><path d="M4.8 20.2c.8-3.7 3.6-5.8 7.2-5.8s6.4 2.1 7.2 5.8"/></svg>
           </span>
           <span class="nav-copy"><strong>{{ p }}</strong><small>{{ navMeta[p] }}</small></span>
           <span v-if="p === '人工咨询' && openTicketCount" class="nav-count" :aria-label="`${openTicketCount} 条进行中`">{{ openTicketCount }}</span>
@@ -205,8 +222,8 @@ function reopenActiveTicket() {
         <button type="button" :disabled="busy || chatBusy" @click="navigate('在线问答')">去问一句<span aria-hidden="true">→</span></button>
       </div>
       <div class="account">
-        <span class="avatar" aria-hidden="true">{{ student.username[0].toUpperCase() }}</span>
-        <div class="account-copy"><small>学生账号</small><strong>{{ student.username }}</strong></div>
+        <span class="avatar" aria-hidden="true">{{ displayName[0].toUpperCase() }}</span>
+        <div class="account-copy"><small>{{ profile.name?.trim() ? `学生账号 · ${student.username}` : '学生账号' }}</small><strong>{{ displayName }}</strong></div>
         <button class="logout-btn" :disabled="busy || chatBusy" aria-label="退出登录" @click="logout">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M9 12h11M16 8l4 4-4 4"/></svg><span>退出</span>
         </button>
@@ -218,8 +235,9 @@ function reopenActiveTicket() {
         <div class="topbar-right"><span class="online-indicator"><i></i>服务在线</span><span class="topbar-date">{{ todayLabel }}</span></div>
       </header>
       <p v-if="error && page !== pages[0]" role="alert" class="alert">{{ error }} <button @click="navigate(page)">重新加载</button></p>
-      <StudentOverview v-if="page === pages[0]" :student="student" @ask="askFromOverview" @navigate="navigate" @open-ticket="openTicketFromOverview" @data="syncOverviewData" />
+      <StudentOverview v-if="page === pages[0]" :student="student" :profile="profile" @ask="askFromOverview" @navigate="navigate" @open-ticket="openTicketFromOverview" @data="syncOverviewData" />
       <div v-show="page === pages[1] || page === pages[2]"><ChatPanel ref="chatRef" :page="page" @transfer="transfer" @navigate="navigate" @busy="chatBusy = $event" /></div>
+      <StudentProfile v-if="page === pages[4]" :profile="profile" :username="student.username" @saved="applyProfile" />
     <template v-if="page === pages[3]">
       <div class="consult-page">
         <section class="consult-banner">

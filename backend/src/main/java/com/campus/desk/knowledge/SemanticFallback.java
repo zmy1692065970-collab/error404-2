@@ -35,6 +35,11 @@ public interface SemanticFallback {
 
     Outcome answer(String question);
 
+    /** 带上提问者背景（学生资料与当前对话记忆）的语义回答。 */
+    default Outcome answer(String question, Consumer<String> onToken, AskContext context) {
+        return answer(question, onToken);
+    }
+
     /** 流式版本：默认一次性返回后把答复文本（或澄清/相关提示）回调给 onToken。 */
     default Outcome answer(String question, Consumer<String> onToken) {
         Outcome outcome = answer(question);

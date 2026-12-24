@@ -99,17 +99,33 @@ public class HttpRagGateway implements RagGateway {
 
     @Override
     public Answer answer(String question, List<Context> contexts) {
-        JsonNode body = post("/answer", answerPayload(question, contexts), answerTimeout);
+        return answer(question, contexts, null);
+    }
+
+    @Override
+    public Answer answer(String question, List<Context> contexts, String profile) {
+        JsonNode body = post("/answer", answerPayload(question, contexts, profile), answerTimeout);
         return toAnswer(body);
     }
 
     @Override
+    public boolean judge(String question, List<Context> contexts, String profile) {
+        JsonNode body = post("/judge", answerPayload(question, contexts, profile), answerTimeout);
+        return body.path("sufficient").asBoolean(false);
+    }
+
+    @Override
     public Answer answerStream(String question, List<Context> contexts, Consumer<String> onToken) {
+        return answerStream(question, contexts, null, onToken);
+    }
+
+    @Override
+    public Answer answerStream(String question, List<Context> contexts, String profile, Consumer<String> onToken) {
         if (!enabled) {
             throw new RagUnavailableException("RAG 未启用");
         }
         try {
-            String body = json.writeValueAsString(answerPayload(question, contexts));
+            String body = json.writeValueAsString(answerPayload(question, contexts, profile));
             HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + "/answer/stream"))
                 .timeout(answerTimeout)
                 .header("Content-Type", "application/json; charset=utf-8")
@@ -156,7 +172,7 @@ public class HttpRagGateway implements RagGateway {
         }
     }
 
-    private static Map<String, Object> answerPayload(String question, List<Context> contexts) {
+    private static Map<String, Object> answerPayload(String question, List<Context> contexts, String profile) {
         List<Map<String, Object>> payloadContexts = new ArrayList<>();
         for (Context context : contexts) {
             payloadContexts.add(Map.of(
@@ -167,6 +183,9 @@ public class HttpRagGateway implements RagGateway {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("question", question);
         payload.put("contexts", payloadContexts);
+        if (profile != null && !profile.isBlank()) {
+            payload.put("profile", profile);
+        }
         return payload;
     }
 

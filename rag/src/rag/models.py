@@ -64,6 +64,11 @@ class Context(BaseModel):
 class AnswerRequest(BaseModel):
     question: str = Field(min_length=1, max_length=1000)
     contexts: list[Context] = Field(min_length=1, max_length=16)
+    profile: str | None = Field(default=None, max_length=600)
+
+
+class JudgeResponse(BaseModel):
+    sufficient: bool
 
 
 class AnswerResponse(BaseModel):

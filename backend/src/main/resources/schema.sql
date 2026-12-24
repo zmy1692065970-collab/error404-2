@@ -22,6 +22,8 @@ CREATE TABLE IF NOT EXISTS question_conversation (
     ended_at TIMESTAMP,
     end_reason VARCHAR(16)
 );
+-- 单个对话内的短期记忆（只属于这一条会话，随会话存续；新会话不继承）
+ALTER TABLE question_conversation ADD COLUMN IF NOT EXISTS memory CLOB;
 
 CREATE TABLE IF NOT EXISTS student_ticket (
     id VARCHAR(36) PRIMARY KEY, student VARCHAR(36) NOT NULL,
@@ -53,6 +55,18 @@ UPDATE student_ticket SET department='学生事务中心' WHERE department='学�
 CREATE TABLE IF NOT EXISTS student_account (
     id VARCHAR(36) PRIMARY KEY, username VARCHAR(24) NOT NULL UNIQUE,
     password_hash VARCHAR(256) NOT NULL
+);
+-- 学生个人资料：由学生本人维护，AI 回答时读取作为身份背景（不是知识依据）
+CREATE TABLE IF NOT EXISTS student_profile (
+    student VARCHAR(36) PRIMARY KEY REFERENCES student_account(id) ON DELETE CASCADE,
+    name VARCHAR(32),
+    student_no VARCHAR(24),
+    gender VARCHAR(8),
+    grade VARCHAR(16),
+    major VARCHAR(40),
+    college VARCHAR(40),
+    education VARCHAR(16),
+    updated_at TIMESTAMP NOT NULL
 );
 
 -- 知识条目与版本（C 的领域表；审核流 K01~K07 后续在此基础上扩展）

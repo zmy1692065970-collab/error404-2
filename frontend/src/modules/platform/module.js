@@ -66,3 +66,9 @@ export const staffAdmin = {
 export const adminApi = {
   overview: () => api('platform/overview')
 }
+
+/** 学生本人资料（姓名/学号/性别/年级/专业/学院/学历层次） */
+export const studentProfile = {
+  get: () => api('student/profile'),
+  save: (form) => api('student/profile', form, { method: 'PUT' })
+}

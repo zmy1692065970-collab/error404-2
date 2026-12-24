@@ -1,4 +1,4 @@
-"""RAG 侧车 HTTP 接口：/health /ingest /delete /search /answer /answer/stream。"""
+"""RAG 侧车 HTTP 接口：/health /ingest /delete /search /answer /answer/stream /judge。"""
 
 from __future__ import annotations
 
@@ -11,7 +11,14 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 
 from . import store
-from .answer import generate, parse_citations, stream_generate, strip_invalid_citations, template_answer
+from .answer import (
+    generate,
+    judge_sufficiency,
+    parse_citations,
+    stream_generate,
+    strip_invalid_citations,
+    template_answer,
+)
 from .config import SETTINGS
 from .db import RagDbError, count_chunks, ensure_schema
 from .embedding import RagUnavailable, ollama_ready, warmup
@@ -23,6 +30,7 @@ from .models import (
     HealthResponse,
     IngestRequest,
     IngestResponse,
+    JudgeResponse,
     SearchRequest,
     SearchResponse,
 )
@@ -121,11 +129,22 @@ def search(request: SearchRequest) -> SearchResponse:
 def answer(request: AnswerRequest) -> AnswerResponse:
     contexts = [(ctx.title or "", ctx.text) for ctx in request.contexts]
     try:
-        result = generate(request.question, contexts)
+        result = generate(request.question, contexts, profile=request.profile)
     except RagUnavailable as exc:
         log.warning("生成失败，转模板降级：%s", exc)
         result = template_answer(request.question, contexts)
     return AnswerResponse(**result)
+
+
+@app.post("/judge", response_model=JudgeResponse)
+def judge(request: AnswerRequest) -> JudgeResponse:
+    """生成前的资料审核：资料不足以直接回答时返回 sufficient=false。"""
+    contexts = [(ctx.title or "", ctx.text) for ctx in request.contexts]
+    try:
+        sufficient = judge_sufficiency(request.question, contexts, request.profile)
+    except RagUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return JudgeResponse(sufficient=sufficient)
 
 
 def _sse(event: dict) -> str:
@@ -140,7 +159,7 @@ async def answer_stream(request: AnswerRequest) -> StreamingResponse:
     async def events():
         emitted: list[str] = []
         try:
-            async for event in stream_generate(request.question, contexts):
+            async for event in stream_generate(request.question, contexts, profile=request.profile):
                 if event.get("type") == "token":
                     emitted.append(event.get("text", ""))
                 yield _sse(event)

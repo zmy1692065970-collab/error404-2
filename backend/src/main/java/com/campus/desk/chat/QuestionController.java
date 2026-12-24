@@ -1,6 +1,7 @@
 package com.campus.desk.chat;
 
 import com.campus.desk.knowledge.PublishedGuides.Evidence;
+import com.campus.desk.platform.StudentProfileService;
 import com.campus.desk.platform.StudentSession;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -46,19 +47,23 @@ class QuestionController {
     record ConversationView(long conversationId, String status, Instant expiresAt, Instant endedAt, String endReason) {}
     private final ChatResolver resolver;
     private final QuestionConversationService conversations;
+    private final StudentProfileService profiles;
     private final JdbcTemplate db;
     private final SimpleJdbcInsert insert;
     private final ObjectMapper json;
 
-    QuestionController(ChatResolver resolver, QuestionConversationService conversations, JdbcTemplate db, ObjectMapper json) {
+    QuestionController(ChatResolver resolver, QuestionConversationService conversations,
+                       StudentProfileService profiles, JdbcTemplate db, ObjectMapper json) {
         this.resolver = resolver;
         this.conversations = conversations;
+        this.profiles = profiles;
         this.db = db;
         this.json = json;
         this.insert = new SimpleJdbcInsert(db).withTableName("student_question").usingGeneratedKeyColumns("id");
     }
 
-    private record Prepared(String student, String text, String context, Long replyTo, Long conversationId) {}
+    private record Prepared(String student, String text, String context, Long replyTo, Long conversationId,
+                            ConversationMemory memory) {}
 
     /**
      * 同步校验归属与输入：未登录 401、文本非法 400、回复对象不存在 404。
@@ -68,7 +73,7 @@ class QuestionController {
         String student = StudentSession.student(session);
         String text = StudentSession.requiredText(input.text());
         if (input.replyTo() == null) {
-            return new Prepared(student, text, null, null, null);
+            return new Prepared(student, text, null, null, null, ConversationMemory.EMPTY);
         }
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         var parent = db.query("SELECT conversation_id FROM student_question WHERE id=? AND student=?",
@@ -79,14 +84,14 @@ class QuestionController {
         if (parent.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         Long rootId = parent.get(0);
         if (rootId == null) throw new ResponseStatusException(HttpStatus.CONFLICT, QuestionConversationService.ENDED_MESSAGE);
-        conversations.requireActive(rootId, student, now);
+        var conversation = conversations.requireActive(rootId, student, now);
         List<String> asked = db.query("SELECT question FROM student_question WHERE student=? AND conversation_id=? ORDER BY id",
                 (row, n) -> row.getString(1), student, rootId);
         String context = conversationContext(asked);
         if (context == null || context.isBlank()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, QuestionConversationService.ENDED_MESSAGE);
         }
-        return new Prepared(student, text, context, input.replyTo(), rootId);
+        return new Prepared(student, text, context, input.replyTo(), rootId, conversation.memory());
     }
 
     /**
@@ -101,6 +106,7 @@ class QuestionController {
             String q = asked.get(i);
             if (q == null || q.isBlank()) continue;
             if (q.matches("^(谢谢|好的|好|嗯|哦|可以|行|知道了|明白了|收到|在吗)$")) continue;
+            if (PersonalAssistant.isPersonalQuestion(q)) continue;
             if (context.length() + 1 + q.length() > 900) continue;
             context.append(' ').append(q);
         }
@@ -111,7 +117,8 @@ class QuestionController {
     Answer ask(HttpSession session, @RequestBody Question input) {
         Prepared prepared = prepare(session, input);
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
-        var result = resolver.resolve(prepared.text(), prepared.context(), now);
+        var state = new ChatResolver.AskState(prepared.context(), profiles.get(prepared.student()), prepared.memory());
+        var result = resolver.resolveWithState(prepared.text(), state, now, null);
         return persist(prepared, result, now);
     }
 
@@ -126,7 +133,8 @@ class QuestionController {
             PrintWriter writer = new PrintWriter(new OutputStreamWriter(output, StandardCharsets.UTF_8));
             try {
                 Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
-                var result = resolver.resolve(prepared.text(), prepared.context(), now,
+                var state = new ChatResolver.AskState(prepared.context(), profiles.get(prepared.student()), prepared.memory());
+                var result = resolver.resolveWithState(prepared.text(), state, now,
                         token -> event(writer, Map.of("type", "token", "text", token)));
                 Answer answer = persist(prepared, result, now);
                 event(writer, Map.of("type", "done", "answer", answer));
@@ -172,6 +180,10 @@ class QuestionController {
         } else {
             conversationId = prepared.conversationId();
             conversation = conversations.touch(conversationId, student, now);
+        }
+        // 只记在当前这一次对话上：新对话不继承，也不改动学生个人资料
+        if (!PersonalAssistant.isPersonalQuestion(text)) {
+            conversations.remember(conversationId, student, text);
         }
         return new Answer(id, text, result.answer(), source, result.kind(), evidence, now, result.contextQuestion(),
                 null, null, result.choices(), conversationId, prepared.replyTo(), conversation.status(),

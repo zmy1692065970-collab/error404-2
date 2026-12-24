@@ -4,8 +4,9 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { readHistory } from './modules/chat/module.js'
 import { listTickets } from './modules/tickets/module.js'
 
-const props = defineProps({ student: { type: Object, required: true } })
+const props = defineProps({ student: { type: Object, required: true }, profile: { type: Object, default: null } })
 const emit = defineEmits(['navigate', 'ask', 'open-ticket', 'data'])
+const displayName = computed(() => props.profile?.name?.trim() || props.student.username)
 
 const quickTopics = [
   { name: '校园卡', desc: '丢失、挂失与补办', question: '校园卡丢了怎么办？', mark: '卡', tone: 'blue' },
@@ -83,8 +84,9 @@ onBeforeUnmount(() => { alive = false })
     <section class="overview-hero">
       <div class="hero-copy">
         <p class="hero-eyebrow"><span aria-hidden="true"></span>一站式学生服务</p>
-        <h1>{{ greeting }}，<em>{{ props.student.username }}</em></h1>
+        <h1>{{ greeting }}，<em>{{ displayName }}</em></h1>
         <p class="hero-lead">今天想办哪件事？查办事指引、回顾问答，或者把没解决的问题交给人工客服，都可以从这里开始。</p>
+        <button type="button" class="hero-profile-link" @click="emit('navigate', '个人资料')">{{ props.profile?.name?.trim() ? '编辑个人资料' : '完善个人资料' }}<span aria-hidden="true">→</span></button>
         <form class="hero-ask" @submit.prevent="ask(draft)">
           <span class="ask-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8.5 8.5 0 0 1-8.5 8.5H5l-2 1 1.3-4.1A8.5 8.5 0 1 1 21 12Z"/><path d="M8.5 12h.01M12.5 12h.01M16.5 12h.01"/></svg>
@@ -187,6 +189,9 @@ onBeforeUnmount(() => { alive = false })
 .overview-hero h1 { margin: 0; color: #142b4b; font: 700 clamp(2.1rem, 3vw, 3rem)/1.3 var(--serif); letter-spacing: .015em; }
 .overview-hero h1 em { color: #c57d1c; font-style: normal; }
 .hero-lead { max-width: 42em; margin: 10px 0 0; color: #526b90; font-size: .9rem; line-height: 1.8; }
+.hero-profile-link { display: inline-flex; align-items: center; gap: 5px; margin-top: 9px; padding: 0; border: 0; background: transparent; color: #315fd5; font-size: .78rem; font-weight: 650; }
+.hero-profile-link:hover span { transform: translateX(3px); }
+.hero-profile-link span { transition: transform .16s ease; }
 .hero-ask { display: flex; align-items: center; gap: 8px; margin-top: 22px; padding: 7px 7px 7px 16px; border: 1px solid #cbddf5; border-radius: 15px; background: #fff; box-shadow: 0 14px 32px #315ba326; }
 .ask-icon { display: grid; place-items: center; flex: none; width: 26px; height: 26px; color: #4b73e9; }
 .ask-icon svg { width: 21px; height: 21px; }

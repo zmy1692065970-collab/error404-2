@@ -1,5 +1,6 @@
 package com.campus.desk.knowledge.rag;
 
+import com.campus.desk.knowledge.AskContext;
 import com.campus.desk.knowledge.SemanticFallback;
 import com.campus.desk.knowledge.PublishedGuides.Evidence;
 import java.util.ArrayList;
@@ -26,8 +27,9 @@ import org.springframework.stereotype.Component;
 public class RagSemanticFallback implements SemanticFallback {
     private static final Logger log = LoggerFactory.getLogger(RagSemanticFallback.class);
     private static final int EXCERPT_LIMIT = 200;
-    private static final int MAX_DOCUMENTS = 4;
-    private static final int MAX_RELATED_TITLES = 3;
+    private static final int MAX_DOCUMENTS = 3;
+    private static final int MAX_CHUNKS_PER_DOCUMENT = 2;
+    private static final int PROFILE_LIMIT = 500;
     /** 模型按提示词拒绝回答时的固定口径；命中则视为没有足够证据直接回答。 */
     private static final Pattern INSUFFICIENT = Pattern.compile("不足以回答|无法回答|资料不足|未找到相关|没有找到相关|无法确定");
 
@@ -41,20 +43,31 @@ public class RagSemanticFallback implements SemanticFallback {
 
     @Override
     public Outcome answer(String question) {
-        return answer(question, null);
+        return answer(question, null, AskContext.EMPTY);
     }
 
     @Override
     public Outcome answer(String question, Consumer<String> onToken) {
+        return answer(question, onToken, AskContext.EMPTY);
+    }
+
+    @Override
+    public Outcome answer(String question, Consumer<String> onToken, AskContext context) {
         Consumer<String> tokens = onToken == null ? token -> {} : onToken;
+        AskContext ask = context == null ? AskContext.EMPTY : context;
         if (!gateway.enabled()) {
             return Outcome.none();
         }
         String rewritten = QueryRewriter.rewrite(question);
-        QueryRewriter.Audience identity = QueryRewriter.identityOf(question);
+        QueryRewriter.Audience identity = ask.identity() != null ? ask.identity() : QueryRewriter.identityOf(question);
+        String searchQuestion = rewritten;
+        if (identity != null && !searchQuestion.contains(identity.label())) {
+            searchQuestion = searchQuestion.isBlank() ? identity.choice() : searchQuestion + " " + identity.choice();
+        }
+        String profile = limit(ask.profileSummary(), PROFILE_LIMIT);
         List<RagGateway.Hit> hits;
         try {
-            hits = gateway.search(rewritten);
+            hits = gateway.search(searchQuestion);
         } catch (RagUnavailableException e) {
             log.warn("语义检索不可用，回退到确定性口径: {}", e.getMessage());
             return Outcome.none();
@@ -98,6 +111,18 @@ public class RagSemanticFallback implements SemanticFallback {
         List<RagGateway.Context> contexts = documents.stream()
                 .map(doc -> new RagGateway.Context(doc.versionId(), doc.title(), doc.text()))
                 .toList();
+        // 先让模型当"资料裁判"：资料只是主题相近、只有关键词或无法直接回答时，不生成答复。
+        boolean sufficient;
+        try {
+            sufficient = gateway.judge(searchQuestion, contexts, profile);
+        } catch (RagUnavailableException e) {
+            log.warn("资料裁判不可用，放弃语义作答: {}", e.getMessage());
+            return Outcome.none();
+        }
+        if (!sufficient) {
+            log.info("资料裁判判定资料不足以回答，放弃生成: {}", question);
+            return Outcome.none();
+        }
         AtomicBoolean emitted = new AtomicBoolean(false);
         Consumer<String> streamTokens = token -> {
             if (token != null && !token.isEmpty()) {
@@ -108,13 +133,11 @@ public class RagSemanticFallback implements SemanticFallback {
         String text;
         DocumentContext evidenceDoc = documents.get(0);
         try {
-            RagGateway.Answer reply = gateway.answerStream(rewritten, contexts, streamTokens);
+            RagGateway.Answer reply = gateway.answerStream(searchQuestion, contexts, profile, streamTokens);
             text = reply.answer();
             if (text != null && INSUFFICIENT.matcher(text.replaceAll("\\s+", "")).find()) {
-                log.info("模型判定现有资料不足，改为给出可能相关的文件");
-                String message = relatedMessage(documents);
-                if (!emitted.get()) tokens.accept(message);
-                return Outcome.related(message);
+                log.info("模型判定现有资料不足，按无证据处理");
+                return Outcome.none();
             }
             evidenceDoc = citedDocument(documents, reply.cited());
         } catch (RagUnavailableException e) {
@@ -145,9 +168,13 @@ public class RagSemanticFallback implements SemanticFallback {
         List<DocumentContext> documents = new ArrayList<>();
         for (Map.Entry<String, List<RagGateway.Hit>> entry : grouped.entrySet()) {
             List<RagGateway.Hit> group = new ArrayList<>(entry.getValue());
-            group.sort(Comparator.comparingInt(RagGateway.Hit::chunkNo));
-            double bestScore = group.stream().mapToDouble(RagGateway.Hit::score).max().orElse(0);
+            group.sort(Comparator.comparingDouble(RagGateway.Hit::score).reversed());
+            double bestScore = group.get(0).score();
             String title = group.get(0).title();
+            if (group.size() > MAX_CHUNKS_PER_DOCUMENT) {
+                group = new ArrayList<>(group.subList(0, MAX_CHUNKS_PER_DOCUMENT));
+            }
+            group.sort(Comparator.comparingInt(RagGateway.Hit::chunkNo));
             String text = group.stream()
                     .map(hit -> stripHeader(hit.text()))
                     .filter(part -> !part.isBlank())
@@ -171,32 +198,11 @@ public class RagSemanticFallback implements SemanticFallback {
         return documents.get(0);
     }
 
-    private static String relatedMessage(List<DocumentContext> documents) {
-        List<String> titles = shortTitles(documents.stream().map(DocumentContext::title).toList());
-        String message = "现有资料不足以直接回答这个问题";
-        if (!titles.isEmpty()) {
-            message += "，但找到了这几篇可能相关的文件：" + String.join("、", titles);
-        }
-        return message + "。你可以补充身份或具体事项后再问，或转人工咨询。";
-    }
-
-    private static List<String> shortTitles(List<String> titles) {
-        LinkedHashSet<String> unique = new LinkedHashSet<>();
-        for (String title : titles) {
-            String shortTitle = shortTitle(title);
-            if (!shortTitle.isBlank()) unique.add(shortTitle);
-            if (unique.size() >= MAX_RELATED_TITLES) break;
-        }
-        return List.copyOf(unique);
-    }
-
-    private static String shortTitle(String title) {
-        if (title == null) return "";
-        String trimmed = title.strip();
-        int open = trimmed.indexOf('《');
-        int close = trimmed.indexOf('》');
-        if (open >= 0 && close > open) return trimmed.substring(open + 1, close).strip();
-        return trimmed.replaceFirst("^(宁波大学)?关于(印发)?", "").replaceFirst("的通知(（.*）|\\(.*\\))?$", "").strip();
+    private static String limit(String text, int max) {
+        if (text == null) return null;
+        String trimmed = text.strip();
+        if (trimmed.isEmpty()) return null;
+        return trimmed.length() <= max ? trimmed : trimmed.substring(0, max);
     }
 
     private Evidence toEvidence(DocumentContext doc, String text) {

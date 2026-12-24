@@ -1,6 +1,7 @@
 package com.campus.desk.knowledge.rag;
 
 import com.campus.desk.knowledge.KnowledgeVersion;
+import com.campus.desk.knowledge.AskContext;
 import com.campus.desk.knowledge.SemanticFallback;
 import java.util.ArrayList;
 import java.util.List;
@@ -23,8 +24,12 @@ class RagSemanticFallbackTest {
         boolean streamFailsAfterToken;
         boolean streamSilently;
         boolean answerMustNotBeCalled;
+        boolean judge = true;
+        boolean judgeCalled;
         String lastSearch;
         String lastQuestion;
+        String lastProfile;
+        String lastJudgeQuestion;
         List<Context> lastContexts = List.of();
 
         @Override public boolean enabled() { return enabled; }
@@ -36,6 +41,20 @@ class RagSemanticFallbackTest {
             lastQuestion = question;
             lastContexts = contexts;
             return new Answer(reply, cited, "rag", 1200);
+        }
+        @Override public boolean judge(String question, List<Context> contexts, String profile) {
+            judgeCalled = true;
+            lastJudgeQuestion = question;
+            lastProfile = profile;
+            return judge;
+        }
+        @Override public Answer answer(String question, List<Context> contexts, String profile) {
+            lastProfile = profile;
+            return answer(question, contexts);
+        }
+        @Override public Answer answerStream(String question, List<Context> contexts, String profile, Consumer<String> onToken) {
+            lastProfile = profile;
+            return answerStream(question, contexts, onToken);
         }
         @Override public Answer answerStream(String question, List<Context> contexts, Consumer<String> onToken) {
             if (answerMustNotBeCalled) throw new AssertionError("不应调用生成");
@@ -152,20 +171,18 @@ class RagSemanticFallbackTest {
         assertEquals("知识库 · 文档A", new RagSemanticFallback(gateway, db()).answer("问题").evidence().title());
     }
 
-    @Test void insufficientModelAnswerBecomesRelatedFilesWithMessage() {
+    @Test void insufficientModelAnswerBecomesNoEvidence() {
         StubGateway gateway = new StubGateway();
         gateway.hits = List.of(new RagGateway.Hit("v-x", 0, "宁波大学关于印发在读证明办理办法的通知", "无关内容。", 0.6));
         gateway.reply = "现有资料不足以回答这个问题。";
         gateway.cited = List.of();
         var tokens = new ArrayList<String>();
         var outcome = new RagSemanticFallback(gateway, db()).answer("在读证明怎么申请", tokens::add);
-        assertEquals(SemanticFallback.Kind.RELATED, outcome.kind());
-        assertTrue(outcome.message().contains("可能相关的文件"));
-        assertTrue(outcome.message().contains("在读证明办理办法"));
+        assertEquals(SemanticFallback.Kind.NONE, outcome.kind());
         assertEquals(List.of("现有资料不足以回答这个问题。"), tokens);
     }
 
-    @Test void insufficientModelAnswerWithoutStreamedTokensEmitsRelatedMessage() {
+    @Test void insufficientModelAnswerWithoutStreamedTokensStaysSilent() {
         StubGateway gateway = new StubGateway();
         gateway.hits = List.of(new RagGateway.Hit("v-x", 0, "宁波大学关于印发在读证明办理办法的通知", "无关内容。", 0.6));
         gateway.reply = "现有资料不足以回答这个问题。";
@@ -173,18 +190,46 @@ class RagSemanticFallbackTest {
         gateway.streamSilently = true;
         var tokens = new ArrayList<String>();
         var outcome = new RagSemanticFallback(gateway, db()).answer("在读证明怎么申请", tokens::add);
-        assertEquals(SemanticFallback.Kind.RELATED, outcome.kind());
-        assertEquals(List.of(outcome.message()), tokens);
+        assertEquals(SemanticFallback.Kind.NONE, outcome.kind());
+        assertTrue(tokens.isEmpty());
     }
 
-    @Test void streamingInsufficientAnswerStillReturnsRelatedFiles() {
+    @Test void streamingInsufficientAnswerStillReturnsNoEvidence() {
         StubGateway gateway = new StubGateway();
         gateway.hits = List.of(new RagGateway.Hit("v-x", 0, "缓考申请办理说明", "无关内容。", 0.6));
         gateway.reply = "现有资料不足以回答这个问题。";
         gateway.cited = List.of();
         var outcome = new RagSemanticFallback(gateway, db()).answer("缓考怎么申请", token -> { });
-        assertEquals(SemanticFallback.Kind.RELATED, outcome.kind());
-        assertTrue(outcome.message().contains("缓考申请办理说明"));
+        assertEquals(SemanticFallback.Kind.NONE, outcome.kind());
+    }
+
+    @Test void judgeRejectsInsufficientContextsBeforeGenerating() {
+        StubGateway gateway = new StubGateway();
+        gateway.hits = List.of(hit());
+        gateway.judge = false;
+        gateway.answerMustNotBeCalled = true;
+        var tokens = new ArrayList<String>();
+        var outcome = new RagSemanticFallback(gateway, db()).answer("校园卡不见了", tokens::add);
+        assertEquals(SemanticFallback.Kind.NONE, outcome.kind());
+        assertTrue(gateway.judgeCalled);
+        assertTrue(tokens.isEmpty());
+    }
+
+    @Test void identityAndProfileArePassedToJudgeAndGeneration() {
+        StubGateway gateway = new StubGateway();
+        gateway.hits = List.of(
+            new RagGateway.Hit("v-intl", 0, "关于印发《宁波大学外国来华留学生奖学金管理办法（试行）》的通知", "留学生规定。", 0.71),
+            new RagGateway.Hit("v-undergrad", 0, "关于印发《宁波大学本、专科学生奖学金评定办法》的通知", "本科生规定。", 0.70));
+        gateway.reply = "按评定办法申请[1]";
+        gateway.cited = List.of(1);
+        String profile = "姓名：张三；学历层次：本科生；专业：计算机科学与技术";
+        var outcome = new RagSemanticFallback(gateway, db()).answer("怎么申请奖学金", token -> { },
+                new AskContext(profile, QueryRewriter.Audience.UNDERGRAD, null));
+        assertEquals(SemanticFallback.Kind.ANSWERED, outcome.kind());
+        assertTrue(gateway.lastSearch.contains("我是本科生"));
+        assertEquals(1, gateway.lastContexts.size());
+        assertTrue(gateway.lastContexts.get(0).title().contains("本、专科"));
+        assertEquals(profile, gateway.lastProfile);
     }
 
     @Test void negatedIdentityIsStrippedAndInternationalDocumentsAreFilteredOut() {

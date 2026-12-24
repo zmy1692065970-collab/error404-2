@@ -1,12 +1,17 @@
 package com.campus.desk.chat;
 
+import com.campus.desk.knowledge.AskContext;
 import com.campus.desk.knowledge.PublishedGuides;
 import com.campus.desk.knowledge.PublishedGuides.Evidence;
 import com.campus.desk.knowledge.SemanticFallback;
 import com.campus.desk.knowledge.rag.QueryRewriter;
+import com.campus.desk.platform.StudentProfile;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -20,6 +25,10 @@ class ChatResolver {
             choices = choices == null ? List.of() : List.copyOf(choices);
         }
     }
+
+    /** 回答一次提问所需的上下文：上一段问题（用于追问拼接）、学生资料、当前对话记忆。 */
+    record AskState(String previousQuestion, StudentProfile profile, ConversationMemory memory) {}
+
     private final PublishedGuides guides;
     private final SemanticFallback fallback;
 
@@ -29,15 +38,28 @@ class ChatResolver {
     }
 
     Result resolve(String text, String previousQuestion, Instant now) {
-        return resolve(text, previousQuestion, now, null);
+        return resolveWithState(text, new AskState(previousQuestion, null, ConversationMemory.EMPTY), now, null);
     }
 
     /** 流式版本：answer 文本逐段回调 onToken（确定性口径一次回调整段，语义兜底随模型逐段回调）。 */
     Result resolve(String text, String previousQuestion, Instant now, Consumer<String> onToken) {
+        return resolveWithState(text, new AskState(previousQuestion, null, ConversationMemory.EMPTY), now, onToken);
+    }
+
+    Result resolveWithState(String text, AskState state, Instant now, Consumer<String> onToken) {
         Consumer<String> tokens = onToken == null ? token -> {} : onToken;
+        AskState ask = state == null ? new AskState(null, null, ConversationMemory.EMPTY) : state;
+        StudentProfile profile = ask.profile() == null ? StudentProfile.empty("") : ask.profile();
+        ConversationMemory memory = ask.memory() == null ? ConversationMemory.EMPTY : ask.memory();
+        String previousQuestion = ask.previousQuestion();
+        String raw = text == null ? "" : text;
         String q = normalize(text);
         if (q.matches(".*(查|查询|查看|看看|告诉我|帮我).*(我的|本人)?(余额|成绩|审批结果|资格结果).*")) {
             return send(message("OUT_OF_SCOPE", "我只能提供办事指引，无法查询个人账户或审批结果。需要协助时，可以转人工咨询。"), tokens);
+        }
+        // 关于提问者本人的问题：只用学生资料与当前对话记忆直接回答，不交给模型生成
+        if (PersonalAssistant.isPersonalQuestion(raw)) {
+            return send(message("ANSWERED", PersonalAssistant.answer(raw, profile, memory)), tokens);
         }
         String campus = null;
         if (q.equals("东校区") || q.equals("西校区")) {
@@ -65,16 +87,30 @@ class ChatResolver {
             }
         }
         String topic = topic(q);
-        if (topic == null) return withFallback(question, tokens);
+        if (topic == null) {
+            AskContext context = new AskContext(profileSummary(profile, memory, campus),
+                    effectiveIdentity(raw, memory, profile), campus);
+            return withFallback(question, tokens, context);
+        }
         boolean needsCampus = topic.equals("CARD_DESK");
-        String context = needsCampus ? (previousQuestion != null && (text.equals("东校区") || text.equals("西校区")) ? previousQuestion : text) : null;
+        if (needsCampus && campus == null && previousQuestion != null && !previousQuestion.isBlank()
+                && memory.campus() != null) {
+            // 本次对话里说过校区：后续追问不再重复询问
+            campus = memory.campus();
+        }
+        String rawCampus = normalize(raw);
+        String context = needsCampus ? (previousQuestion != null && (rawCampus.equals("东校区") || rawCampus.equals("西校区")) ? previousQuestion : raw) : null;
         List<Evidence> available;
         try {
             available = guides.forTopic(topic, now);
         } catch (RuntimeException unavailable) {
             return send(message("UNAVAILABLE", "知识服务暂时无法读取资料。请稍后重试，或转人工咨询。"), tokens);
         }
-        if (available.isEmpty()) return withFallback(question, tokens);
+        if (available.isEmpty()) {
+            AskContext askContext = new AskContext(profileSummary(profile, memory, campus),
+                    effectiveIdentity(raw, memory, profile), campus);
+            return withFallback(question, tokens, askContext);
+        }
         if (needsCampus && campus == null) {
             return send(new Result("CLARIFY", "两个演示校区的补办地点不同。请选择你需要咨询的校区。", null, context), tokens);
         }
@@ -103,17 +139,52 @@ class ChatResolver {
     }
 
     /** 确定性规则没命中（或确有主题但无已发布资料）时，尝试本地模型的语义兜底。 */
-    private Result withFallback(String text, Consumer<String> tokens) {
+    private Result withFallback(String text, Consumer<String> tokens, AskContext context) {
         // 收费、时限、电话、个人结果这类细节必须来自权威渠道，示例知识库不含这些事实，
         // 交给模型容易编造，因此语义兜底只接"怎么办/怎么办理"一类的流程问题。
         if (asksForDetails(normalize(text))) return send(noEvidence(), tokens);
-        SemanticFallback.Outcome outcome = fallback.answer(text, tokens);
+        SemanticFallback.Outcome outcome = fallback.answer(text, tokens, context);
         return switch (outcome.kind()) {
             case ANSWERED -> new Result("ANSWERED", outcome.evidence().body(), outcome.evidence(), null);
             case CLARIFY -> new Result("CLARIFY", outcome.message(), null, text, outcome.choices());
             case RELATED -> new Result("RELATED", outcome.message(), null, null);
             case NONE -> send(noEvidence(), tokens);
         };
+    }
+
+    private static QueryRewriter.Audience effectiveIdentity(String text, ConversationMemory memory, StudentProfile profile) {
+        QueryRewriter.Audience explicit = QueryRewriter.identityOf(text);
+        if (explicit != null) return explicit;
+        if (memory.identity() != null) return memory.identity();
+        if (profile.education() != null && !profile.education().isBlank()) {
+            return QueryRewriter.identityOf(profile.education());
+        }
+        return null;
+    }
+
+    /** 学生资料 + 当前对话记忆的合并摘要，交给模型仅用于理解提问者身份。 */
+    private static String profileSummary(StudentProfile profile, ConversationMemory memory, String campus) {
+        Map<String, String> facts = new LinkedHashMap<>();
+        put(facts, "姓名", first(memory.name(), profile.name()));
+        put(facts, "学号", profile.studentNo());
+        put(facts, "性别", profile.gender());
+        put(facts, "年级", first(memory.grade(), profile.grade()));
+        put(facts, "专业", first(memory.major(), profile.major()));
+        put(facts, "学院", first(memory.college(), profile.college()));
+        put(facts, "学历层次", memory.identity() != null ? memory.identity().label() : profile.education());
+        put(facts, "校区", campus != null ? campus : memory.campus());
+        if (facts.isEmpty()) return null;
+        String summary = facts.entrySet().stream().map(e -> e.getKey() + "：" + e.getValue())
+                .collect(Collectors.joining("；"));
+        return summary.length() <= 500 ? summary : summary.substring(0, 500);
+    }
+
+    private static void put(Map<String, String> facts, String key, String value) {
+        if (value != null && !value.isBlank()) facts.put(key, value.strip());
+    }
+
+    private static String first(String primary, String fallback) {
+        return primary != null && !primary.isBlank() ? primary : fallback;
     }
 
     private static Result send(Result result, Consumer<String> tokens) {
