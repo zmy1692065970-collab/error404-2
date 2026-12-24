@@ -1,5 +1,6 @@
 <script setup>
 import AgentAssistant from './AgentAssistant.vue'
+import AgentKnowledge from './AgentKnowledge.vue'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { addNote, prioritize, routeTicket, departments as destinations, acceptTicket, getTicket, sendTicketMessage } from '../tickets/module.js'
 import { priorities, priorityOrder, statuses, matches, shortId, formatTime } from './agentDesk.js'
@@ -184,10 +185,11 @@ function insert(body, replace = false) {
         <h2>咨询单信息</h2>
         <p>{{ current.department }}<br><small>提交于 {{ formatTime(current.createdAt) }} · {{ ticket?.messageCount ?? current.messageCount }} 条消息</small><br v-if="current.rating"><strong v-if="current.rating">学生评价 · {{ current.rating }} 星</strong></p>
         <label class="level" v-if="open">优先级<select :value="ticket.priority || '普通'" :disabled="busy || loading" @change="manage('优先级',$event.target.value)"><option v-for="p in priorities" :key="p">{{ p }}</option></select></label>
-        <div class="tabs"><button v-for="name in ['回复','AI 辅助','备注','转交']" :key="name" :disabled="busy" :aria-pressed="tab===name" @click="tab=name">{{ name }}{{ name==='备注' && detail?.notes?.length ? ' '+detail.notes.length : '' }}</button></div>
+        <div class="tabs"><button v-for="name in ['回复','AI 辅助','知识入库','备注','转交']" :key="name" :disabled="busy" :aria-pressed="tab===name" @click="tab=name">{{ name }}{{ name==='备注' && detail?.notes?.length ? ' '+detail.notes.length : '' }}</button></div>
         <template v-if="tab==='AI 辅助'">
           <AgentAssistant v-if="ticket" :key="ticket.id + ticket.updatedAt" :ticket="ticket" :writable="writable && !busy && !loading" :draft="draft" @insert="insert" />
         </template>
+        <AgentKnowledge v-else-if="tab==='知识入库'" :key="(ticket?.id || '') + ':' + (ticket?.updatedAt || '')" :ticket="ticket" :messages="detail?.messages || []" :disabled="busy || loading" />
         <div v-else-if="tab==='备注'" class="ops">
           <small>仅当前承接部门客服可见，不会发送给学生。</small>
           <form v-if="open" @submit.prevent="manage('备注')">
@@ -220,7 +222,8 @@ function insert(body, replace = false) {
 <style scoped>
 .level,.tabs,.notice{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:12px;font-size:.86rem}
 .notice{padding:10px 16px;background:#e6f1ff;color:#2758ae;border-radius:10px}
-.tabs button{flex:auto;font-size:.78rem;border:0;border-radius:7px;padding:6px 0;background:#f2f6fe;color:#496189}
+.tabs{flex-wrap:wrap}
+.tabs button{flex:1 1 auto;white-space:nowrap;font-size:.75rem;border:0;border-radius:7px;padding:6px 5px;background:#f2f6fe;color:#496189}
 .tabs button[aria-pressed=true]{background:#3b6ef5;color:white}
 .scroll .rank{display:inline;color:#677798;margin-right:6px;font-size:.75rem}
 .scroll .urgent{color:#c43529}.scroll .high{color:#a35d06}

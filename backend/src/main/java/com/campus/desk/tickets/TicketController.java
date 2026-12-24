@@ -1,5 +1,6 @@
 package com.campus.desk.tickets;
 
+import com.campus.desk.knowledge.admin.KnowledgeAdminService;
 import com.campus.desk.platform.AuditService;
 import com.campus.desk.platform.PlatformIdentity;
 import com.campus.desk.platform.PlatformRole;
@@ -11,6 +12,7 @@ import com.campus.desk.tickets.TicketService.Message;
 import com.campus.desk.tickets.TicketService.Row;
 import com.campus.desk.tickets.TicketService.Ticket;
 import jakarta.servlet.http.HttpSession;
+import java.time.LocalDate;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
@@ -26,9 +28,14 @@ class TicketController {
     private final AuditService audit;
 
     private final TicketAssistant assistant;
+    private final TicketKnowledgeAssistant knowledgeAssistant;
+    private final KnowledgeAdminService knowledgeAdmin;
 
-    TicketController(TicketService service, AuditService audit, TicketAssistant assistant) {
+    TicketController(TicketService service, AuditService audit, TicketAssistant assistant,
+                     TicketKnowledgeAssistant knowledgeAssistant, KnowledgeAdminService knowledgeAdmin) {
         this.assistant = assistant;
+        this.knowledgeAssistant = knowledgeAssistant;
+        this.knowledgeAdmin = knowledgeAdmin;
         this.service = service;
         this.audit = audit;
     }
@@ -131,6 +138,39 @@ class TicketController {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "咨询已有更新，请刷新后重新生成");
         }
         return suggestion;
+    }
+
+    /** 客服把已回复的咨询单交给 AI 整理为知识条目初稿（仅供编辑，不落库）。 */
+    @PostMapping("/{id}/knowledge-draft")
+    TicketKnowledgeAssistant.Draft knowledgeDraft(HttpSession session, @PathVariable String id) {
+        Access a = agent(session, id);
+        var before = service.agentDetail(a.row());
+        knowledgeAssistant.requireProposable(before);
+        var draft = knowledgeAssistant.draft(before);
+        var current = service.agentDetail(a.row());
+        if (!current.ticket().equals(before.ticket())
+                || current.messages().size() != before.messages().size()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "咨询已有更新，请刷新后重新生成初稿");
+        }
+        return draft;
+    }
+
+    record KnowledgeProposal(String title, String category, String body, String applicability,
+                             String sourceTitle, LocalDate validTo) {}
+
+    /** 客服修改完初稿后申请入知识库：进入待审核，由另一位工作人员在知识运营台审核发布。 */
+    @PostMapping("/{id}/knowledge-proposal")
+    KnowledgeAdminService.VersionView proposeKnowledge(HttpSession session, @PathVariable String id,
+                                                       @RequestBody KnowledgeProposal input) {
+        Access a = agent(session, id);
+        knowledgeAssistant.requireProposable(service.agentDetail(a.row()));
+        if (input == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "缺少请求内容");
+        }
+        var actor = new KnowledgeAdminService.Actor(a.identity().displayName(), a.identity().role());
+        var form = new KnowledgeAdminService.DraftForm(input.title(), input.category(), input.body(),
+            input.applicability(), input.sourceTitle(), null, input.validTo());
+        return knowledgeAdmin.proposeFromTicket(actor, form, id);
     }
 
     record Transfer(String department, String reason) {}

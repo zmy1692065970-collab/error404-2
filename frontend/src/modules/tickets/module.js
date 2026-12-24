@@ -56,3 +56,9 @@ export const rateTicket = (id, stars) => api('tickets/' + encodeURIComponent(id)
 export const transferConsent = (id, allowed) => api('tickets/' + encodeURIComponent(id) + '/transfer-consent', { allowed })
 
 export const assistTicket = (id, draft = '') => api('tickets/' + encodeURIComponent(id) + '/assist', { draft }, { timeout: 60000 })
+
+/** 客服把已回复的咨询单交 AI 整理成知识条目初稿（不落库）。 */
+export const knowledgeDraft = id => api('tickets/' + encodeURIComponent(id) + '/knowledge-draft', {}, { timeout: 60000 })
+
+/** 客服修改初稿后申请入知识库，进入待审核。 */
+export const proposeKnowledge = (id, form) => api('tickets/' + encodeURIComponent(id) + '/knowledge-proposal', form, { timeout: 20000 })

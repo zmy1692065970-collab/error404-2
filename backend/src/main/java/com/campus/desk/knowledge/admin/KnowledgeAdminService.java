@@ -161,6 +161,36 @@ public class KnowledgeAdminService {
         return load(versionId);
     }
 
+    /**
+     * 人工客服把已回复的咨询单整理成知识条目初稿，并直接提交审核。
+     * 条目归属与提交人为该客服所在账号；审核仍由另一位工作人员在知识运营台完成。
+     */
+    @Transactional
+    public VersionView proposeFromTicket(Actor actor, DraftForm form, String ticketId) {
+        requireRole(actor != null && "AGENT".equals(actor.role()), "只有人工客服可以申请知识入库");
+        String source = trim(ticketId);
+        if (source == null || source.length() > 64) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "缺少来源咨询单");
+        }
+        DraftForm clean = validate(form);
+        String itemId = "k-" + UUID.randomUUID().toString().substring(0, 8);
+        String versionId = "v-" + UUID.randomUUID().toString().substring(0, 8);
+        long seq = count() + 1;
+        db.update("INSERT INTO knowledge_item(id, code, title, category, owner) VALUES (?,?,?,?,?)",
+            itemId, "K-" + String.format("%02d", seq), clean.title(), clean.category(), actor.user());
+        db.update("""
+            INSERT INTO knowledge_version(id, item_id, version_no, status, body, applicability, source_title,
+                                          valid_from, valid_to)
+            VALUES (?,?,?,?,?,?,?,?,?)
+            """, versionId, itemId, "v1.0", PENDING, clean.body(), clean.applicability(), clean.sourceTitle(),
+            clean.validFrom(), clean.validTo());
+        record(versionId, "新建（客服整理提交）", actor, "来源咨询单 #" + source);
+        record(versionId, "提交审核", actor, "来源咨询单 #" + source);
+        audit.recordBy(actor.user(), actor.role(), "KNOWLEDGE_PROPOSED", "KNOWLEDGE_VERSION", versionId,
+            AuditService.RESULT_SUCCESS, clean.title() + "（来源咨询单 #" + source + "）");
+        return load(versionId);
+    }
+
     /** 草稿可编辑；待审核/已发布不能直接改，避免绕过审核（BR-06）。 */
     @Transactional
     public VersionView update(Actor actor, String versionId, DraftForm form) {
@@ -443,11 +473,19 @@ public class KnowledgeAdminService {
         if (body == null || body.length() < 5 || body.length() > MAX_BODY_CHARS) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "正文需为 5~" + MAX_BODY_CHARS + " 个字符");
         }
+        String applicability = trim(form.applicability());
+        String sourceTitle = trim(form.sourceTitle());
+        if (applicability != null && applicability.length() > 500) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "适用范围不能超过 500 个字符");
+        }
+        if (sourceTitle != null && sourceTitle.length() > 200) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "来源不能超过 200 个字符");
+        }
         LocalDate from = form.validFrom() == null ? LocalDate.now() : form.validFrom();
         if (form.validTo() != null && form.validTo().isBefore(from)) {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "有效期结束不能早于开始");
         }
-        return new DraftForm(title, category, body, trim(form.applicability()), trim(form.sourceTitle()),
+        return new DraftForm(title, category, body, applicability, sourceTitle,
             from, form.validTo());
     }
 
