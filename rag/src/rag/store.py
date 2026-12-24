@@ -13,9 +13,8 @@ from .models import Hit, IngestRequest, SearchRequest
 
 
 def _fingerprint(req: IngestRequest, chunks: list[str]) -> str:
-    payload = "\x1f".join(
-        [req.versionId, req.title, req.category, req.body, req.validFrom or "", req.validTo or "", str(SETTINGS.chunk_max), *chunks]
-    )
+    """内容指纹只覆盖切片文本（标题/分类已拼进切片），有效期属于元数据，变化不触发重新嵌入。"""
+    payload = "\x1f".join([req.versionId, str(SETTINGS.chunk_max), *chunks])
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -39,12 +38,32 @@ def ingest(req: IngestRequest) -> tuple[int, bool]:
         raise ValueError("正文为空，无法切片")
     chunks = [decorate(c, req.category, req.title) for c in raw_chunks]
 
+    fingerprint = _fingerprint(req, chunks)
     existing = query_dicts(
-        "SELECT content_hash, chunk_no FROM knowledge_chunk WHERE version_id=%s ORDER BY chunk_no",
+        "SELECT chunk_no, content, content_hash, category, title, valid_from, valid_to "
+        "FROM knowledge_chunk WHERE version_id=%s ORDER BY chunk_no",
         (req.versionId,),
     )
-    fingerprint = _fingerprint(req, chunks)
-    if existing and all(row["content_hash"] == fingerprint for row in existing) and len(existing) == len(chunks):
+    if existing and len(existing) == len(chunks) and all(
+        row["content"] == chunk for row, chunk in zip(existing, chunks, strict=True)
+    ):
+        category = req.category or None
+        title = req.title or None
+        valid_from = _ts(req.validFrom)
+        valid_to = _ts(req.validTo)
+        if any(
+            row["content_hash"] != fingerprint
+            or row["category"] != category
+            or row["title"] != title
+            or row["valid_from"] != valid_from
+            or row["valid_to"] != valid_to
+            for row in existing
+        ):
+            execute(
+                "UPDATE knowledge_chunk SET content_hash=%s, category=%s, title=%s, valid_from=%s, valid_to=%s "
+                "WHERE version_id=%s",
+                (fingerprint, category, title, valid_from, valid_to, req.versionId),
+            )
         return len(existing), True
 
     vectors = embed_documents(chunks)
@@ -90,8 +109,8 @@ def search(req: SearchRequest) -> list[Hit]:
         "SELECT version_id, chunk_no, content, category, title, valid_from, valid_to, "
         "1 - (embedding <=> %s::vector) AS score FROM knowledge_chunk"
     )
-    # 有效期兜底：即使后台的到期下架任务还没跑，过期条目也不出现在检索结果里
-    filters = ["(valid_to IS NULL OR valid_to >= CURRENT_DATE)"]
+    # 有效期兜底：即使后台的到期下架任务还没跑，未生效或过期的条目也不出现在检索结果里
+    filters = ["(valid_from IS NULL OR valid_from <= CURRENT_DATE)", "(valid_to IS NULL OR valid_to >= CURRENT_DATE)"]
     params: list = [vector]
     if req.category:
         filters.append("category = %s")

@@ -2,7 +2,9 @@ package com.campus.desk.knowledge.admin;
 
 import com.campus.desk.knowledge.admin.KnowledgeAdminService.Actor;
 import com.campus.desk.knowledge.admin.KnowledgeAdminService.DraftForm;
+import com.campus.desk.knowledge.admin.KnowledgeAdminService.PageView;
 import com.campus.desk.knowledge.admin.KnowledgeAdminService.ReviewView;
+import com.campus.desk.knowledge.admin.KnowledgeAdminService.ValidForm;
 import com.campus.desk.knowledge.admin.KnowledgeAdminService.VersionView;
 import com.campus.desk.platform.AuditService;
 import com.campus.desk.platform.PlatformIdentity;
@@ -47,6 +49,17 @@ class KnowledgeAdminController {
         return service.list(status);
     }
 
+    /** 分页 + 关键词筛选（知识运营台显示 1213 篇参考文档）。 */
+    @GetMapping("/page")
+    PageView page(@RequestParam(required = false) String status,
+                  @RequestParam(required = false) String q,
+                  @RequestParam(defaultValue = "0") int page,
+                  @RequestParam(defaultValue = "20") int size,
+                  HttpSession session) {
+        actor(session);
+        return service.page(status, q, page, size);
+    }
+
     @GetMapping("/reviews")
     List<ReviewView> reviews(HttpSession session) {
         actor(session);
@@ -55,7 +68,7 @@ class KnowledgeAdminController {
 
     @GetMapping("/meta")
     Map<String, Object> meta() {
-        return Map.of("categories", List.of("校园卡", "教务", "后勤", "学生事务", "其他"));
+        return Map.of("categories", List.of("校园卡", "教务", "后勤", "学生事务", "学校规章", "其他"));
     }
 
     /** 导入 Word（.docx/.doc）或 Markdown 文件，返回可编辑的标题和正文草稿；不直接落库。 */
@@ -93,6 +106,12 @@ class KnowledgeAdminController {
     @PutMapping("/{versionId}")
     VersionView update(@PathVariable String versionId, @RequestBody DraftForm form, HttpSession session) {
         return service.update(actor(session), versionId, form);
+    }
+
+    /** 调整有效期：已发布条目直接生效并同步检索；失效日期填过去会立即下架。 */
+    @PutMapping("/{versionId}/validity")
+    VersionView validity(@PathVariable String versionId, @RequestBody ValidForm form, HttpSession session) {
+        return service.updateValidity(actor(session), versionId, form);
     }
 
     @PostMapping("/{versionId}/submit")

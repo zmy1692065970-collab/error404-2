@@ -5,11 +5,13 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import com.campus.desk.knowledge.rag.RagGateway;
 
 /** 启动时把已发布知识同步进向量库（幂等：内容未变则跳过）。失败只告警，不阻断启动。 */
 @Component
+@Order(10)
 class RagBootstrap implements ApplicationRunner {
     private static final Logger log = LoggerFactory.getLogger(RagBootstrap.class);
 

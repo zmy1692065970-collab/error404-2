@@ -1,5 +1,5 @@
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { admin, categories } from './module.js'
 
 const props = defineProps({ identity: Object })
@@ -23,6 +23,15 @@ const importError = ref('')
 const importNotice = ref('')
 const rejectFor = ref(null)
 const rejectReason = ref('')
+const pageIndex = ref(0)
+const pageSize = 20
+const total = ref(0)
+const query = ref('')
+const appliedQuery = ref('')
+const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
+const showValidity = ref(false)
+const validityForm = ref({ versionId: '', title: '', validFrom: '', validTo: '' })
+const validityError = ref('')
 
 function blank() {
   return { versionId: null, title: '', category: '校园卡', body: '', applicability: '各校区学生', sourceTitle: '校园事务服务台', validFrom: today(), validTo: '' }
@@ -48,7 +57,15 @@ async function run(action, success) {
 }
 
 async function load() {
-  items.value = (await admin.list(filter.value === '全部' ? null : filter.value)) || []
+  const result = await admin.listPage(filter.value === '全部' ? null : filter.value, appliedQuery.value, pageIndex.value, pageSize)
+  items.value = (result && result.items) || []
+  total.value = (result && result.total) || 0
+  if (!items.value.length && pageIndex.value > 0 && total.value > 0) {
+    pageIndex.value = Math.max(0, totalPages.value - 1)
+    const retry = await admin.listPage(filter.value === '全部' ? null : filter.value, appliedQuery.value, pageIndex.value, pageSize)
+    items.value = (retry && retry.items) || []
+    total.value = (retry && retry.total) || 0
+  }
 }
 async function loadReviews() {
   reviews.value = (await admin.reviews()) || []
@@ -59,6 +76,9 @@ async function refresh() {
 function go(next) {
   page.value = next
   filter.value = '全部'
+  pageIndex.value = 0
+  query.value = ''
+  appliedQuery.value = ''
   error.value = ''; notice.value = ''
   if (next === '审核记录') run(loadReviews)
   else run(load)
@@ -66,7 +86,46 @@ function go(next) {
 function changeFilter(value) {
   if (filter.value === value) return
   filter.value = value
+  pageIndex.value = 0
   run(load)
+}
+function search() {
+  appliedQuery.value = query.value.trim()
+  pageIndex.value = 0
+  run(load)
+}
+function goPage(delta) {
+  const next = pageIndex.value + delta
+  if (next < 0 || next >= totalPages.value) return
+  pageIndex.value = next
+  run(load)
+}
+function startValidity(item) {
+  validityForm.value = { versionId: item.versionId, title: item.title, validFrom: item.validFrom || '', validTo: item.validTo || '' }
+  validityError.value = ''
+  showValidity.value = true
+}
+async function saveValidity() {
+  validityError.value = ''
+  if (busy.value) return
+  if (!validityForm.value.validFrom) { validityError.value = '请填写生效日期。'; return }
+  busy.value = true
+  error.value = ''; notice.value = ''
+  try {
+    const updated = await admin.validity(validityForm.value.versionId, {
+      validFrom: validityForm.value.validFrom,
+      validTo: validityForm.value.validTo || null
+    })
+    showValidity.value = false
+    notice.value = updated && updated.status === '已下架'
+      ? `有效期已调整，失效日期早于今天，条目已自动下架。`
+      : '有效期已调整并立即生效。'
+    await load()
+  } catch (e) {
+    validityError.value = e.message || '调整有效期失败。'
+  } finally {
+    busy.value = false
+  }
 }
 function startCreate() {
   form.value = blank()
@@ -176,6 +235,7 @@ function canWithdraw(item) { return item.status === '待审核' && isMine(item) 
 function canApprove(item) { return item.status === '待审核' && !isMine(item) }
 function canEdit(item) { return item.status === '草稿' || item.status === '已下架' }
 const canOffline = (item) => item.status === '已发布'
+const canValidity = (item) => item.status !== '待审核'
 </script>
 
 <template>
@@ -215,10 +275,15 @@ const canOffline = (item) => item.status === '已发布'
             <button v-for="f in filters" :key="f" :aria-pressed="filter === f" :disabled="busy" @click="changeFilter(f)">{{ f }}</button>
           </div>
           <div class="tools">
+            <form class="search" role="search" @submit.prevent="search">
+              <input v-model="query" type="search" maxlength="60" placeholder="搜索标题、编号或来源" aria-label="搜索知识条目">
+              <button type="submit" class="ghost" :disabled="busy">搜索</button>
+            </form>
             <button class="ghost" :disabled="busy" @click="expireNow">到期下架</button>
             <button class="primary" :disabled="busy" @click="startCreate">新建条目</button>
           </div>
         </div>
+        <p class="result-count">共 {{ total }} 条{{ appliedQuery ? `，关键词「${appliedQuery}」` : '' }}，第 {{ pageIndex + 1 }} / {{ totalPages }} 页</p>
 
         <p v-if="!items.length && !busy" class="empty">当前筛选下没有条目。</p>
         <article v-for="item in items" :key="item.versionId" class="krow">
@@ -243,9 +308,15 @@ const canOffline = (item) => item.status === '已发布'
             <button v-if="canApprove(item)" class="primary sm" :disabled="busy" @click="act(item, 'approve')">通过并发布</button>
             <button v-if="canApprove(item)" class="ghost danger" :disabled="busy" @click="startReject(item)">驳回</button>
             <span v-if="item.status === '待审核' && isMine(item)" class="waiting">等待其他同事审核</span>
+            <button v-if="canValidity(item)" class="ghost" :disabled="busy" @click="startValidity(item)">调整有效期</button>
             <button v-if="canOffline(item)" class="ghost" :disabled="busy" @click="act(item, 'offline')">下架</button>
           </footer>
         </article>
+        <div v-if="total > pageSize" class="pager">
+          <button class="ghost" :disabled="busy || pageIndex === 0" @click="goPage(-1)">上一页</button>
+          <span>第 {{ pageIndex + 1 }} / {{ totalPages }} 页</span>
+          <button class="ghost" :disabled="busy || pageIndex >= totalPages - 1" @click="goPage(1)">下一页</button>
+        </div>
       </template>
 
       <template v-else>
@@ -310,6 +381,22 @@ const canOffline = (item) => item.status === '已发布'
         </div>
       </form>
     </div>
+
+    <div v-if="showValidity" class="veil" @click.self="showValidity = false">
+      <form class="sheet narrow" @submit.prevent="saveValidity">
+        <h2>调整有效期</h2>
+        <p class="sheet-hint">「{{ validityForm.title }}」：已发布条目修改后立即生效并同步检索；失效日期填今天之前会立即下架。</p>
+        <div class="pair">
+          <div><label for="k-vfrom">生效日期</label><input id="k-vfrom" v-model="validityForm.validFrom" type="date" required></div>
+          <div><label for="k-vto">失效日期（留空为长期）</label><input id="k-vto" v-model="validityForm.validTo" type="date"></div>
+        </div>
+        <p v-if="validityError" class="alert" role="alert">{{ validityError }}</p>
+        <div class="sheet-actions">
+          <button type="button" class="ghost" :disabled="busy" @click="showValidity = false">取消</button>
+          <button class="primary" :disabled="busy">{{ busy ? '保存中…' : '保存有效期' }}</button>
+        </div>
+      </form>
+    </div>
   </div>
 </template>
 
@@ -324,6 +411,11 @@ const canOffline = (item) => item.status === '已发布'
 .chips button { border:1px solid #d5e0f2; background:#fff; color:#5c6a85; border-radius:999px; padding:6px 14px; font-size:.84rem }
 .chips button[aria-pressed="true"] { background:linear-gradient(135deg,#3b6ef5,#5b86f7); border-color:transparent; color:#fff; font-weight:600 }
 .tools { display:flex; gap:8px }
+.search { display:flex; gap:6px }
+.search input { width:190px; border:1px solid #cfdaeb; border-radius:8px; background:#fff; padding:7px 10px; font-size:.86rem; color:var(--ink) }
+.search input:focus { outline:none; border-color:#6b95fb; box-shadow:0 0 0 3px #3b6ef524 }
+.result-count { margin:-8px 0 14px; color:var(--muted); font-size:.82rem }
+.pager { display:flex; align-items:center; justify-content:center; gap:14px; margin:6px 0 22px; color:var(--muted); font-size:.84rem }
 .primary.sm { padding:7px 14px; font-size:.86rem }
 .ghost { border:1px solid #cfdaeb; background:#fff; color:#3c4f76; border-radius:8px; padding:8px 14px; font-size:.86rem }
 .ghost:hover:enabled { border-color:#7ea6f8; background:#f4f8ff; color:#1c2b4a }

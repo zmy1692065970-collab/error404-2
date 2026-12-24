@@ -7,7 +7,7 @@ export const topics = [
   { name: '学生事务', question: '学生证丢了怎么补办？', mark: '证' }
 ]
 
-export const categories = ['校园卡', '教务', '后勤', '学生事务', '其他']
+export const categories = ['校园卡', '教务', '后勤', '学生事务', '学校规章', '其他']
 
 /**
  * 知识运营接口（成员 C）。身份来自成员 A 的统一登录会话（cookie），
@@ -48,8 +48,19 @@ export const admin = {
   logout: () => logout(),
   current: () => me(),
   list: (status) => adminApi(status ? '?status=' + encodeURIComponent(status) : ''),
+  /** 分页 + 关键词筛选：返回 { items, total, page, size } */
+  listPage: (status, q, page = 0, size = 20) => {
+    const params = new URLSearchParams()
+    if (status) params.set('status', status)
+    if (q) params.set('q', q)
+    params.set('page', String(page))
+    params.set('size', String(size))
+    return adminApi('/page?' + params.toString())
+  },
   create: (form) => adminApi('', { method: 'POST', body: form }),
   update: (id, form) => adminApi('/' + id, { method: 'PUT', body: form }),
+  /** 调整有效期：已发布条目直接生效并同步检索元数据 */
+  validity: (id, form) => adminApi('/' + id + '/validity', { method: 'PUT', body: form }),
   submit: (id) => adminApi('/' + id + '/submit', { method: 'POST' }),
   withdraw: (id) => adminApi('/' + id + '/withdraw', { method: 'POST' }),
   approve: (id) => adminApi('/' + id + '/approve', { method: 'POST' }),

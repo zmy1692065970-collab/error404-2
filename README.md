@@ -84,7 +84,8 @@ POST /api/v1/questions 接收 text，可选 replyTo 指向本人需要澄清或�
 
 - 知识运营台「新建条目 / 编辑」弹窗支持「从 Word / Markdown 导入」：`.docx`、`.doc`（旧版 Word 经 Apache POI HWPF 解析）与 `.md`，文件不超过 2MB；导入后自动填入标题和正文（`.md` 取首个标题，其余取文件名），正文上限 20000 字，可继续修改后保存草稿、提交审核。
 - 后端接口 `POST /api/v1/admin/knowledge/import`（multipart 字段 `file`，需知识维护工作人员会话）返回 `{title, body, charCount}`，失败返回 400（不支持的类型/解析失败）/ 413（超过 2MB）/ 422。
-- `docs/reference/` 下的学校参考文档体积较大，只保留在本地（已加入 `.gitignore`）。本地入库流程：先运行 `scripts/extract_reference.ps1`（Word COM）把 `.doc/.docx` 提取到 `.local/reference-text.jsonl`，再运行 `rag\.venv\Scripts\python.exe scripts\ingest_reference.py --purge`（需 RAG 侧车 8011 在线）。脚本以文件路径哈希生成 `ref-*` 版本号写入向量库（分类「学校规章」），内容指纹幂等、可重复执行；Word 打不开的 5 篇已通过后端导入接口提取后合并进 jsonl。
+- `docs/reference/` 下的 1213 篇学校参考文档（`.doc/.docx`，约 130MB）已随仓库提交。后端启动时 `ReferenceKnowledgeSeeder` 会自动把打包好的提取文本 `backend/src/main/resources/reference/reference-knowledge.jsonl.gz` 导入知识库（版本号 `ref-<路径哈希>`、分类「学校规章」、适用范围「全校师生」、有效期 2026-01-01 起长期有效、初始状态已发布），在「系统管理 → 知识运营」里可分页查看/搜索并调整有效期；向量库按内容指纹跳过已有切片、只同步元数据，因此重复启动不会重新嵌入。需要重建提取文本时可运行 `scripts/extract_reference.ps1`（Word COM）再用 `scripts/ingest_reference.py --purge` 重建向量；Word COM 打不开的 5 篇当时已通过后端导入接口提取。
+- 有效期兜底：检索侧（RAG `store.search`）同时过滤 `valid_from <= 当前日期` 与 `valid_to >= 当前日期`；知识运营台调整有效期后已发布条目立即同步检索元数据，失效日期早于今天会自动下架。
 - 入库后可运行 `rag\.venv\Scripts\python.exe -X utf8 scripts\recall_reference.py` 评估召回：35 条有金标准答案的学校事务问题 + 7 条语料未收录问题（检测生产阈值 0.55 下的误召回），输出 Hit@1、Recall@3/5/8、MRR@8 与逐题明细，`--json` 可导出 JSON。实测 1213 篇语料：Hit@1 82.9%、Recall@8 100%、MRR@8 0.887。
 
 ### 流式问答（D）

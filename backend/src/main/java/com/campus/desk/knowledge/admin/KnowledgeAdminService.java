@@ -36,7 +36,7 @@ public class KnowledgeAdminService {
     /** 单条正文上限：对齐 RAG 侧车默认的 RAG_MAX_BODY，导入整篇规章时不会在检索入库阶段被截断。 */
     public static final int MAX_BODY_CHARS = 20000;
 
-    private static final List<String> CATEGORIES = List.of("校园卡", "教务", "后勤", "学生事务", "其他");
+    private static final List<String> CATEGORIES = List.of("校园卡", "教务", "后勤", "学生事务", "学校规章", "其他");
     private static final String ROW_SQL = """
         SELECT v.id, v.item_id, i.code, i.title, i.category, i.owner, v.version_no, v.status, v.body,
                v.applicability, v.source_title, v.valid_from, v.valid_to, v.updated_at,
@@ -61,6 +61,12 @@ public class KnowledgeAdminService {
                               String versionNo, String status, String body, String applicability,
                               String sourceTitle, LocalDate validFrom, LocalDate validTo, String owner,
                               String submitter, LocalDateTime updatedAt) {}
+
+    /** 知识运营台分页列表（1213 篇参考文档需要分页与关键词筛选）。 */
+    public record PageView(List<VersionView> items, long total, int page, int size) {}
+
+    /** 调整有效期：已发布条目可直接改有效期（不改正文，无需重新嵌入）。 */
+    public record ValidForm(LocalDate validFrom, LocalDate validTo) {}
 
     public record ReviewView(long id, String versionId, String title, String action, String actor,
                              String role, String note, LocalDateTime createdAt) {}
@@ -88,6 +94,34 @@ public class KnowledgeAdminService {
         Object[] args = filtered ? new Object[] {status} : new Object[0];
         return db.query(ROW_SQL + where + " ORDER BY v.updated_at DESC, v.id",
             (row, n) -> view(mapRow(row)), args);
+    }
+
+    public PageView page(String status, String keyword, int page, int size) {
+        int safePage = Math.max(page, 0);
+        int safeSize = Math.max(1, Math.min(size, 100));
+        StringBuilder where = new StringBuilder(" WHERE 1=1");
+        List<Object> args = new java.util.ArrayList<>();
+        if (status != null && !status.isBlank()) {
+            where.append(" AND v.status = ?");
+            args.add(status.strip());
+        }
+        String q = keyword == null ? "" : keyword.strip();
+        if (!q.isEmpty()) {
+            String like = "%" + q.toLowerCase().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+            where.append(" AND (LOWER(i.title) LIKE ? ESCAPE '\\' OR LOWER(i.code) LIKE ? ESCAPE '\\'"
+                + " OR LOWER(COALESCE(v.source_title, '')) LIKE ? ESCAPE '\\')");
+            args.add(like);
+            args.add(like);
+            args.add(like);
+        }
+        Long total = db.queryForObject("SELECT COUNT(*) FROM knowledge_version v JOIN knowledge_item i"
+            + " ON i.id = v.item_id" + where, Long.class, args.toArray());
+        List<Object> pageArgs = new java.util.ArrayList<>(args);
+        pageArgs.add(safeSize);
+        pageArgs.add(safePage * safeSize);
+        List<VersionView> items = db.query(ROW_SQL + where + " ORDER BY v.updated_at DESC, v.id LIMIT ? OFFSET ?",
+            (row, n) -> view(mapRow(row)), pageArgs.toArray());
+        return new PageView(items, total == null ? 0 : total, safePage, safeSize);
     }
 
     public List<ReviewView> reviews() {
@@ -250,6 +284,49 @@ public class KnowledgeAdminService {
         record(versionId, "下架", actor, null);
         audit.recordBy(actor.user(), actor.role(), "KNOWLEDGE_OFFLINED", "KNOWLEDGE_VERSION", versionId,
             AuditService.RESULT_SUCCESS, row.title());
+        return load(versionId);
+    }
+
+    // ---------- 调整有效期（不修改正文，无需走审核流水） ----------
+
+    /**
+     * 调整知识版本的有效期。草稿/已下架直接更新；已发布立即生效并同步检索元数据；
+     * 已发布且新的失效日期早于今天时自动转为已下架并移出检索索引。
+     */
+    @Transactional
+    public VersionView updateValidity(Actor actor, String versionId, ValidForm form) {
+        requireRole(actor.staff(), "只有工作人员可以调整有效期");
+        Row row = lock(versionId);
+        if (PENDING.equals(row.status())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "待审核的版本请先撤回再调整有效期");
+        }
+        if (form == null || form.validFrom() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "缺少生效日期");
+        }
+        LocalDate from = form.validFrom();
+        LocalDate to = form.validTo();
+        if (to != null && to.isBefore(from)) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "有效期结束不能早于开始");
+        }
+        db.update("UPDATE knowledge_version SET valid_from=?, valid_to=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+            from, to, versionId);
+        Row updated = loadRow(versionId);
+        if (PUBLISHED.equals(row.status()) && to != null && to.isBefore(LocalDate.now())) {
+            db.update("UPDATE knowledge_version SET status=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", OFFLINE, versionId);
+            db.update("UPDATE knowledge_item SET published_version_id=NULL WHERE id=? AND published_version_id=?",
+                row.itemId(), versionId);
+            dropFromIndex(versionId);
+            record(versionId, "调整有效期并到期下架", actor, "有效期 " + from + " ~ " + to);
+            audit.recordBy(actor.user(), actor.role(), "KNOWLEDGE_VALIDITY_UPDATED", "KNOWLEDGE_VERSION", versionId,
+                AuditService.RESULT_SUCCESS, "调整有效期并到期下架：" + from + " ~ " + to);
+        } else {
+            if (PUBLISHED.equals(row.status())) {
+                syncIngest(updated);
+            }
+            record(versionId, "调整有效期", actor, "有效期 " + from + " ~ " + (to == null ? "长期" : to));
+            audit.recordBy(actor.user(), actor.role(), "KNOWLEDGE_VALIDITY_UPDATED", "KNOWLEDGE_VERSION", versionId,
+                AuditService.RESULT_SUCCESS, "有效期 " + from + " ~ " + (to == null ? "长期" : to));
+        }
         return load(versionId);
     }
 

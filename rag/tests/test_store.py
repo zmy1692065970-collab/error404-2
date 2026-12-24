@@ -64,3 +64,72 @@ def test_search_filters_by_category():
     assert hits and all(h.versionId == "t-cat-card" for h in hits)
     store.delete("t-cat-card")
     store.delete("t-cat-dorm")
+
+
+def test_metadata_update_skips_reembedding(monkeypatch):
+    from rag.models import IngestRequest
+
+    store.delete("t-meta-1")
+    embedded: list[int] = []
+    monkeypatch.setattr(
+        store,
+        "embed_documents",
+        lambda texts: embedded.append(len(texts)) or [fake_vector(t) for t in texts],
+    )
+    store.ingest(
+        IngestRequest(versionId="t-meta-1", title="测试条目", category="测试", body="元数据测试正文。", validFrom="2026-01-01")
+    )
+    chunks, skipped = store.ingest(
+        IngestRequest(
+            versionId="t-meta-1",
+            title="测试条目",
+            category="测试",
+            body="元数据测试正文。",
+            validFrom="2026-01-01",
+            validTo="2026-12-31",
+        )
+    )
+    assert chunks == 1 and skipped is True
+    assert embedded == [1]
+    hits = store.search(store.SearchRequest(query="元数据测试正文。", category="测试", minScore=0.0, topK=5))
+    assert hits and hits[0].validTo.startswith("2026-12-31") and hits[0].validFrom.startswith("2026-01-01")
+    store.delete("t-meta-1")
+
+
+def test_search_filters_out_not_yet_valid_and_expired():
+    from rag.models import IngestRequest
+
+    store.delete("t-meta-future")
+    store.delete("t-meta-expired")
+    store.ingest(
+        IngestRequest(
+            versionId="t-meta-future",
+            title="未来条目",
+            category="测试",
+            body="未来才生效的条目正文。",
+            validFrom="2999-01-01",
+        )
+    )
+    assert not store.search(store.SearchRequest(query="未来才生效的条目正文。", category="测试", minScore=0.0, topK=5))
+    store.ingest(
+        IngestRequest(
+            versionId="t-meta-future",
+            title="未来条目",
+            category="测试",
+            body="未来才生效的条目正文。",
+            validFrom="2999-01-01",
+            validTo="2999-12-31",
+        )
+    )
+    store.ingest(
+        IngestRequest(
+            versionId="t-meta-expired",
+            title="过期条目",
+            category="测试",
+            body="已经过期的条目正文。",
+            validTo="2000-01-01",
+        )
+    )
+    assert not store.search(store.SearchRequest(query="已经过期的条目正文。", category="测试", minScore=0.0, topK=5))
+    store.delete("t-meta-future")
+    store.delete("t-meta-expired")
