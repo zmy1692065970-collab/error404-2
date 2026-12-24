@@ -306,12 +306,12 @@ onMounted(load)
 .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 15px; }
 .kpi { position: relative; overflow: hidden; padding: 19px 20px 18px; border: 1px solid #e2ebf8; border-radius: 20px; background: #fff; box-shadow: 0 12px 28px #2f55900a; }
 .kpi::before { content: ''; position: absolute; left: 0; top: 0; width: 100%; height: 3px; background: var(--tone); opacity: .9; }
-.kpi::after { content: ''; position: absolute; right: -32px; top: -38px; width: 100px; height: 100px; border-radius: 50%; background: var(--soft); opacity: .55; }
+.kpi::after { content: ''; position: absolute; right: -18px; top: -22px; width: 112px; height: 112px; border-radius: 50%; background: var(--soft); opacity: .72; }
 .kpi-blue { --tone: #4b82f7; --soft: #e5efff; }.kpi-violet { --tone: #8067e8; --soft: #eee9ff; }.kpi-amber { --tone: #f0a03e; --soft: #fff0dc; }.kpi-mint { --tone: #22ad8e; --soft: #dff7f1; }.kpi-green { --tone: #45aa80; --soft: #e2f5eb; }
 .kpi-head { position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .kpi-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 11px; background: var(--soft); color: var(--tone); }
 .kpi-icon svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.kpi-tag { padding: 3px 8px; border-radius: 999px; background: #f3f7fc; color: #7e91af; font-size: .61rem; font-weight: 600; letter-spacing: .03em; }
+.kpi-tag { position: absolute; right: 18px; top: 15px; transform: translate(50%, -50%); z-index: 2; padding: 4px 9px; border: 1px solid #ffffffa6; border-radius: 999px; background: #ffffff9c; color: var(--tone); font-size: .61rem; font-weight: 650; line-height: 1.25; letter-spacing: .03em; white-space: nowrap; }
 .kpi-number { position: relative; z-index: 1; margin-top: 14px; color: #1a3159; font: 700 2.05rem/1.1 Georgia, 'Times New Roman', serif; letter-spacing: -.02em; }
 .kpi-number small { color: #8093b1; font: 500 .69rem/1.3 'Segoe UI', sans-serif; letter-spacing: 0; }
 .kpi h2 { position: relative; z-index: 1; margin-top: 4px; color: #31496f; font-size: .83rem; font-weight: 650; }
