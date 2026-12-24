@@ -50,10 +50,19 @@ class ChatResolver {
         }
         // 身份澄清按钮的回复（如"我是本科生"）：把上一轮的原问题接回来再检索
         String question = text;
-        if (campus == null && previousQuestion != null && !previousQuestion.isBlank()
-                && normalize(question).length() <= 12 && QueryRewriter.identityOf(question) != null) {
+        boolean identityReply = campus == null && previousQuestion != null && !previousQuestion.isBlank()
+                && normalize(question).length() <= 12 && QueryRewriter.identityOf(question) != null;
+        if (identityReply) {
             question = previousQuestion + " " + question;
             q = normalize(question);
+        } else if (campus == null && previousQuestion != null && !previousQuestion.isBlank()) {
+            // 卡片内追问：把原问题接在追问前再检索，避免"需要什么材料"这类追问失去上下文
+            String nq = normalize(question);
+            boolean acknowledgement = nq.isEmpty()
+                    || nq.matches("^(谢谢|好的|好|嗯|哦|可以|行|知道了|明白了|收到|在吗)$");
+            if (!acknowledgement) {
+                question = previousQuestion + " " + question;
+            }
         }
         String topic = topic(q);
         if (topic == null) return withFallback(question, tokens);

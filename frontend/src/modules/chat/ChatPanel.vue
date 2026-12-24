@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 
-import { askQuestion, askQuestionStream, readHistory, saveFeedback } from './module.js'
+import { askQuestion, askQuestionStream, endConversation as endConversationRequest, readHistory, saveFeedback } from './module.js'
 import AnswerCard from './AnswerCard.vue'
 
 const props = defineProps({ page: String })
@@ -18,21 +18,36 @@ const quickQuestions = [
   { name: '校园卡', desc: '补办地点与校区指引', question: '校园卡去哪里补办？', mark: '补', tone: 'sky' }
 ]
 
+function hasAnswer(item) {
+  return item.kind === 'ANSWERED' || (item.turns || []).some(turn => turn.kind === 'ANSWERED')
+}
+function isConversationActive(item) {
+  return item.conversationStatus === 'ACTIVE'
+    && (!item.conversationExpiresAt || new Date(item.conversationExpiresAt).getTime() > Date.now())
+}
+function historyText(item) {
+  const parts = [item.text, item.answer, item.contextQuestion, item.evidence?.title, item.evidence?.version,
+    item.evidence?.scope, item.feedbackDetail]
+  for (const turn of item.turns || []) {
+    parts.push(turn.text, turn.answer, turn.contextQuestion, turn.evidence?.title, turn.evidence?.version,
+      turn.evidence?.scope, turn.feedbackDetail)
+  }
+  return parts.filter(Boolean).join(' ').toLowerCase()
+}
 const historyTabs = computed(() => [
   { value: 'ALL', label: '全部', count: history.value.length },
-  { value: 'ANSWERED', label: '已回答', count: history.value.filter(item => item.kind === 'ANSWERED').length },
-  { value: 'FOLLOWUP', label: '待补充 / 转人工', count: history.value.filter(item => item.kind !== 'ANSWERED').length }
+  { value: 'ANSWERED', label: '已回答', count: history.value.filter(hasAnswer).length },
+  { value: 'FOLLOWUP', label: '待补充 / 转人工', count: history.value.filter(item => !hasAnswer(item)).length }
 ])
-const answeredCount = computed(() => history.value.filter(item => item.kind === 'ANSWERED').length)
+const answeredCount = computed(() => history.value.filter(hasAnswer).length)
 const feedbackCount = computed(() => history.value.filter(item => item.feedback).length)
 const filteredHistory = computed(() => {
   const keyword = historyQuery.value.trim().toLowerCase()
   return history.value.filter(item => {
-    if (historyFilter.value === 'ANSWERED' && item.kind !== 'ANSWERED') return false
-    if (historyFilter.value === 'FOLLOWUP' && item.kind === 'ANSWERED') return false
+    if (historyFilter.value === 'ANSWERED' && !hasAnswer(item)) return false
+    if (historyFilter.value === 'FOLLOWUP' && hasAnswer(item)) return false
     if (!keyword) return true
-    const searchable = [item.text, item.answer, item.contextQuestion?.text, item.evidence?.title, item.evidence?.version, item.evidence?.scope, item.feedbackDetail].filter(Boolean).join(' ').toLowerCase()
-    return searchable.includes(keyword)
+    return historyText(item).includes(keyword)
   })
 })
 const historySummary = computed(() => historyQuery.value.trim() || historyFilter.value !== 'ALL'
@@ -65,33 +80,53 @@ function clearHistoryFilters() {
   historyQuery.value = ''
   historyFilter.value = 'ALL'
 }
-function ask(text, parent = null) {
+function applyConversation(root, answer) {
+  if (answer.conversationId != null) root.conversationId = answer.conversationId
+  if (answer.conversationStatus) root.conversationStatus = answer.conversationStatus
+  if (answer.conversationExpiresAt) root.conversationExpiresAt = answer.conversationExpiresAt
+  root.conversationEndedAt = answer.conversationEndedAt || null
+  root.conversationEndReason = answer.conversationEndReason || null
+}
+function markConversationClosed(root, message) {
+  root.conversationStatus = 'ENDED'
+  root.conversationEndedAt = root.conversationEndedAt || new Date().toISOString()
+  root.conversationEndReason = root.conversationEndReason || 'EXPIRED'
+  error.value = message || '对话已结束，请重新提问。'
+}
+function findRoot(id) {
+  return turns.value.find(item => item.id === id) || history.value.find(item => item.id === id) || null
+}
+function findQuestion(id) {
+  for (const root of [...turns.value, ...history.value]) {
+    if (root.id === id) return root
+    const nested = (root.turns || []).find(turn => turn.id === id)
+    if (nested) return nested
+  }
+  return null
+}
+function ask(text) {
   const question = String(text || '').trim()
   if (!question || busy.value) return
-  const replyTo = parent ?? (turns.value[0]?.contextQuestion && ['东校区', '西校区'].includes(question) ? turns.value[0].id : null)
   return run(async () => {
-    const turn = { id: 'stream-' + Date.now(), text: question, answer: '', kind: 'ANSWERED', answeredAt: new Date().toISOString(), streaming: true, contextQuestion: null, evidence: null }
+    const turn = { id: 'stream-' + Date.now(), text: question, answer: '', kind: 'ANSWERED', answeredAt: new Date().toISOString(), streaming: true, contextQuestion: null, evidence: null, choices: [], conversationId: null, conversationStatus: null, conversationExpiresAt: null, conversationEndedAt: null, conversationEndReason: null, turns: [] }
     turns.value.unshift(turn)
     notice.value = ''
     nextTick(() => threadRef.value?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'nearest' }))
     let completed = false
     try {
       let received = false
+      let answer = null
       try {
-        const answer = await askQuestionStream(question, replyTo, { onToken: piece => { received = true; turn.answer += piece } })
-        const index = turns.value.findIndex(item => item.id === turn.id)
-        if (index >= 0) turns.value.splice(index, 1, answer)
-        completed = true
+        answer = await askQuestionStream(question, null, { onToken: piece => { received = true; turn.answer += piece } })
       } catch (streamFailure) {
         // 已开始输出内容时说明答复可能只剩一半，不能悄悄重发再换一份答案；直接提示核对。
         if (received) throw streamFailure
-        const answer = await askQuestion(question, replyTo)
-        const index = turns.value.findIndex(item => item.id === turn.id)
-        if (index >= 0) turns.value.splice(index, 1, answer)
-        completed = true
+        answer = await askQuestion(question, null)
       }
+      const index = turns.value.findIndex(item => item.id === turn.id)
+      if (index >= 0) turns.value.splice(index, 1, { ...answer, turns: answer.turns || [] })
+      completed = true
       draft.value = ''
-      if (props.page === '问答记录') emit('navigate', '在线问答')
     } finally {
       if (!completed) {
         const index = turns.value.findIndex(item => item.id === turn.id)
@@ -100,21 +135,90 @@ function ask(text, parent = null) {
     }
   }, '未能确认问答已保存，请到问答记录核对，或稍后重试。')
 }
+/** 卡片内追问/补充信息：挂在原会话上，不新建卡片；成功后顺延 30 分钟有效期。 */
+function followUp(root, text) {
+  const question = String(text || '').trim()
+  if (!question || busy.value) return
+  const conversationId = root.conversationId ?? root.id
+  if (!isConversationActive(root)) {
+    root.conversationStatus = 'ENDED'
+    error.value = '对话已结束，请在页面上方重新提问。'
+    return
+  }
+  return run(async () => {
+    const turn = { id: 'stream-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7), text: question, answer: '', kind: 'ANSWERED', answeredAt: new Date().toISOString(), streaming: true, contextQuestion: null, evidence: null, choices: [] }
+    if (!Array.isArray(root.turns)) root.turns = []
+    root.turns.push(turn)
+    notice.value = ''
+    let saved = false
+    try {
+      let received = false
+      let answer = null
+      try {
+        answer = await askQuestionStream(question, conversationId, { onToken: piece => { received = true; turn.answer += piece } })
+      } catch (streamFailure) {
+        if (received) throw streamFailure
+        if (streamFailure?.status === 409) {
+          markConversationClosed(root, streamFailure.message)
+          return
+        }
+        try {
+          answer = await askQuestion(question, conversationId)
+        } catch (fallbackFailure) {
+          if (fallbackFailure?.status === 409) {
+            markConversationClosed(root, fallbackFailure.message)
+            return
+          }
+          throw fallbackFailure
+        }
+      }
+      const index = root.turns.findIndex(item => item.id === turn.id)
+      if (index >= 0) {
+        root.turns.splice(index, 1, { ...answer, conversationId: answer.conversationId ?? conversationId, replyTo: answer.replyTo ?? conversationId, turns: answer.turns || [] })
+      }
+      applyConversation(root, answer)
+      saved = true
+      notice.value = '追问已保存。'
+    } finally {
+      if (!saved) {
+        const index = root.turns.findIndex(item => item.id === turn.id)
+        if (index >= 0) root.turns.splice(index, 1)
+      }
+    }
+  }, '未能确认追问已保存，请到问答记录核对，或稍后重试。')
+}
+function choose(choice, id) {
+  const root = findRoot(id)
+  if (root) return followUp(root, choice)
+}
+function followup(text, root) {
+  return followUp(root, text)
+}
+function endConversation(root) {
+  if (busy.value) return
+  const conversationId = root.conversationId ?? root.id
+  return run(async () => {
+    const result = await endConversationRequest(conversationId)
+    root.conversationStatus = result.status
+    root.conversationExpiresAt = result.expiresAt
+    root.conversationEndedAt = result.endedAt
+    root.conversationEndReason = result.endReason
+    notice.value = '对话已结束，如需继续咨询请在上方重新提问。'
+  }, '未能结束对话，请重试。')
+}
 function vote(item, value) {
   return run(async () => {
     await saveFeedback(item.id, value)
-    for (const turn of [...turns.value, ...history.value]) {
-      if (turn.id === item.id) turn.feedback = value
-    }
+    const target = findQuestion(item.id)
+    if (target) target.feedback = value
     notice.value = '反馈已保存，谢谢你的认真评价。'
   }, '未能保存反馈，请重试。')
 }
 function saveDetail(item, detail) {
   return run(async () => {
     await saveFeedback(item.id, item.feedback, detail)
-    for (const turn of [...turns.value, ...history.value]) {
-      if (turn.id === item.id) turn.feedbackDetail = detail || null
-    }
+    const target = findQuestion(item.id)
+    if (target) target.feedbackDetail = detail || null
     notice.value = '补充说明已保存。'
   }, '未能保存补充说明，请重试。')
 }
@@ -174,7 +278,7 @@ defineExpose({ askExternal: ask })
             <div class="welcome-copy"><h2>从一个问题开始</h2><p>没有头绪也没关系，可以先选择右侧的常见办事问题。回答下方可以评价是否有帮助，也可以展开补充说明。</p></div>
             <div class="welcome-flow" aria-label="问答流程"><span><b>1</b>描述问题</span><i>→</i><span><b>2</b>查看资料依据</span><i>→</i><span><b>3</b>反馈或转人工</span></div>
           </div>
-          <AnswerCard v-for="item in turns" :key="item.id" :item="item" :busy="busy" @choose="ask" @vote="vote" @detail="saveDetail" @transfer="emit('transfer', $event)" />
+          <AnswerCard v-for="item in turns" :key="item.id" :item="item" :busy="busy" @choose="choose" @followup="followup" @end="endConversation" @vote="vote" @detail="saveDetail" @transfer="emit('transfer', $event)" />
         </div>
       </div>
 
@@ -245,7 +349,7 @@ defineExpose({ askExternal: ask })
         <button type="button" @click="clearHistoryFilters">查看全部记录</button>
       </div>
       <div v-else class="history-list">
-        <AnswerCard v-for="item in filteredHistory" :key="item.id" :item="item" :busy="busy" historical @choose="ask" @vote="vote" @detail="saveDetail" @transfer="emit('transfer', $event)" />
+        <AnswerCard v-for="item in filteredHistory" :key="item.id" :item="item" :busy="busy" historical @choose="choose" @followup="followup" @end="endConversation" @vote="vote" @detail="saveDetail" @transfer="emit('transfer', $event)" />
       </div>
     </template>
   </div>

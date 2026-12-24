@@ -13,6 +13,10 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -36,33 +40,71 @@ class QuestionController {
     record Feedback(String value, String detail) {}
     record Answer(long id, String text, String answer, String source, String kind, Evidence evidence,
                   Instant answeredAt, String contextQuestion, String feedback, String feedbackDetail,
-                  List<String> choices) {}
+                  List<String> choices, Long conversationId, Long replyTo, String conversationStatus,
+                  Instant conversationExpiresAt, Instant conversationEndedAt, String conversationEndReason,
+                  List<Answer> turns) {}
+    record ConversationView(long conversationId, String status, Instant expiresAt, Instant endedAt, String endReason) {}
     private final ChatResolver resolver;
+    private final QuestionConversationService conversations;
     private final JdbcTemplate db;
     private final SimpleJdbcInsert insert;
     private final ObjectMapper json;
 
-    QuestionController(ChatResolver resolver, JdbcTemplate db, ObjectMapper json) {
+    QuestionController(ChatResolver resolver, QuestionConversationService conversations, JdbcTemplate db, ObjectMapper json) {
         this.resolver = resolver;
+        this.conversations = conversations;
         this.db = db;
         this.json = json;
         this.insert = new SimpleJdbcInsert(db).withTableName("student_question").usingGeneratedKeyColumns("id");
     }
 
-    private record Prepared(String student, String text, String context) {}
+    private record Prepared(String student, String text, String context, Long replyTo, Long conversationId) {}
 
-    /** 同步校验归属与输入：未登录 401、文本非法 400、回复对象不存在 404。 */
+    /**
+     * 同步校验归属与输入：未登录 401、文本非法 400、回复对象不存在 404。
+     * 回复（追问/补充信息）必须挂在仍在有效期内的本人会话上；已结束或超时的会话返回 409。
+     */
     private Prepared prepare(HttpSession session, Question input) {
         String student = StudentSession.student(session);
         String text = StudentSession.requiredText(input.text());
-        String context = null;
-        if (input.replyTo() != null) {
-            var parent = db.query("SELECT context_question FROM student_question WHERE id=? AND student=?",
-                    (row, n) -> row.getString(1), input.replyTo(), student);
-            if (parent.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-            context = parent.get(0);
+        if (input.replyTo() == null) {
+            return new Prepared(student, text, null, null, null);
         }
-        return new Prepared(student, text, context);
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        var parent = db.query("SELECT conversation_id FROM student_question WHERE id=? AND student=?",
+                (row, n) -> {
+                    long value = row.getLong(1);
+                    return row.wasNull() ? null : value;
+                }, input.replyTo(), student);
+        if (parent.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        Long rootId = parent.get(0);
+        if (rootId == null) throw new ResponseStatusException(HttpStatus.CONFLICT, QuestionConversationService.ENDED_MESSAGE);
+        conversations.requireActive(rootId, student, now);
+        List<String> asked = db.query("SELECT question FROM student_question WHERE student=? AND conversation_id=? ORDER BY id",
+                (row, n) -> row.getString(1), student, rootId);
+        String context = conversationContext(asked);
+        if (context == null || context.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, QuestionConversationService.ENDED_MESSAGE);
+        }
+        return new Prepared(student, text, context, input.replyTo(), rootId);
+    }
+
+    /**
+     * 追问上下文：原问题 + 该会话里此前各轮用户输入（身份、校区等补充信息），最多保留最近 6 条、总长 900 字。
+     * 这样多轮追问（如先答"我是本科生"再问"国家奖学金"）不会丢掉已经确认过的信息。
+     */
+    static String conversationContext(List<String> asked) {
+        if (asked == null || asked.isEmpty()) return null;
+        StringBuilder context = new StringBuilder(asked.get(0));
+        int from = Math.max(1, asked.size() - 6);
+        for (int i = from; i < asked.size(); i++) {
+            String q = asked.get(i);
+            if (q == null || q.isBlank()) continue;
+            if (q.matches("^(谢谢|好的|好|嗯|哦|可以|行|知道了|明白了|收到|在吗)$")) continue;
+            if (context.length() + 1 + q.length() > 900) continue;
+            context.append(' ').append(q);
+        }
+        return context.toString();
     }
 
     @PostMapping
@@ -118,26 +160,95 @@ class QuestionController {
                 .addValue("source_version", evidence == null ? null : evidence.version())
                 .addValue("source_scope", evidence == null ? null : evidence.scope())
                 .addValue("answered_at", Timestamp.from(now)).addValue("context_question", result.contextQuestion())
-                .addValue("choices", choices);
+                .addValue("choices", choices).addValue("conversation_id", prepared.conversationId())
+                .addValue("reply_to", prepared.replyTo());
         long id = insert.executeAndReturnKey(values).longValue();
-        return new Answer(id, text, result.answer(), source, result.kind(), evidence, now, result.contextQuestion(), null, null, result.choices());
+        long conversationId;
+        QuestionConversationService.Conversation conversation;
+        if (prepared.conversationId() == null) {
+            conversationId = id;
+            db.update("UPDATE student_question SET conversation_id=? WHERE id=?", conversationId, id);
+            conversation = conversations.start(conversationId, student, now);
+        } else {
+            conversationId = prepared.conversationId();
+            conversation = conversations.touch(conversationId, student, now);
+        }
+        return new Answer(id, text, result.answer(), source, result.kind(), evidence, now, result.contextQuestion(),
+                null, null, result.choices(), conversationId, prepared.replyTo(), conversation.status(),
+                conversation.expiresAt(), conversation.endedAt(), conversation.endReason(), List.of());
     }
 
     @GetMapping
     List<Answer> history(HttpSession session) {
-        return db.query("SELECT * FROM student_question WHERE student=? ORDER BY id DESC",
-                (row, n) -> snapshot(row), StudentSession.student(session));
+        String student = StudentSession.student(session);
+        conversations.expireDue(Instant.now().truncatedTo(ChronoUnit.MILLIS));
+        List<Stored> rows = db.query("SELECT * FROM student_question WHERE student=? ORDER BY id DESC",
+                (row, n) -> snapshot(row), student);
+        Map<Long, QuestionConversationService.Conversation> active = conversations.byStudent(student);
+        Map<Long, Answer> roots = new LinkedHashMap<>();
+        Map<Long, List<Answer>> turns = new HashMap<>();
+        for (Stored row : rows) {
+            long rootId = row.conversationId() != null ? row.conversationId() : row.id();
+            QuestionConversationService.Conversation conversation = active.get(rootId);
+            Answer answer = toAnswer(row, row.id() == rootId ? rootId : row.conversationId(), conversation, List.of());
+            if (row.id() == rootId) {
+                roots.put(rootId, answer);
+            } else {
+                turns.computeIfAbsent(rootId, key -> new ArrayList<>()).add(answer);
+            }
+        }
+        for (var entries : turns.entrySet()) Collections.reverse(entries.getValue());
+        List<Answer> result = new ArrayList<>();
+        for (var entry : roots.entrySet()) {
+            List<Answer> thread = turns.getOrDefault(entry.getKey(), List.of());
+            result.add(withTurns(entry.getValue(), thread));
+        }
+        return result;
     }
 
-    private static Answer snapshot(ResultSet row) throws SQLException {
+    /** 手动结束会话；幂等，已结束/已超时的会话原样返回当前状态。 */
+    @PostMapping("/{id}/conversation/end")
+    ConversationView endConversation(@PathVariable long id, HttpSession session) {
+        String student = StudentSession.student(session);
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        var conversation = conversations.end(id, student, now);
+        return new ConversationView(conversation.id(), conversation.status(), conversation.expiresAt(),
+                conversation.endedAt(), conversation.endReason());
+    }
+
+    private record Stored(long id, String text, String answer, String source, String kind, Evidence evidence,
+                          Instant answeredAt, String contextQuestion, String feedback, String feedbackDetail,
+                          List<String> choices, Long conversationId, Long replyTo) {}
+
+    private static Stored snapshot(ResultSet row) throws SQLException {
         String title = row.getString("source_title");
         String answer = row.getString("answer");
         var evidence = title == null ? null : new Evidence(title, row.getString("source_version"), row.getString("source_scope"), answer);
         String rawChoices = row.getString("choices");
         List<String> choices = rawChoices == null || rawChoices.isBlank() ? List.of() : List.of(rawChoices.split("\\|"));
-        return new Answer(row.getLong("id"), row.getString("question"), answer, row.getString("citation"), row.getString("kind"),
+        long rawConversation = row.getLong("conversation_id");
+        Long conversationId = row.wasNull() ? null : rawConversation;
+        long rawReplyTo = row.getLong("reply_to");
+        Long replyTo = row.wasNull() ? null : rawReplyTo;
+        return new Stored(row.getLong("id"), row.getString("question"), answer, row.getString("citation"), row.getString("kind"),
                 evidence, row.getTimestamp("answered_at").toInstant(), row.getString("context_question"),
-                row.getString("feedback"), row.getString("feedback_detail"), choices);
+                row.getString("feedback"), row.getString("feedback_detail"), choices, conversationId, replyTo);
+    }
+
+    private static Answer toAnswer(Stored row, Long conversationId, QuestionConversationService.Conversation conversation, List<Answer> turns) {
+        return new Answer(row.id(), row.text(), row.answer(), row.source(), row.kind(), row.evidence(), row.answeredAt(),
+                row.contextQuestion(), row.feedback(), row.feedbackDetail(), row.choices(), conversationId, row.replyTo(),
+                conversation == null ? QuestionConversationService.ENDED : conversation.status(),
+                conversation == null ? null : conversation.expiresAt(),
+                conversation == null ? null : conversation.endedAt(),
+                conversation == null ? null : conversation.endReason(), turns);
+    }
+
+    private static Answer withTurns(Answer answer, List<Answer> turns) {
+        return new Answer(answer.id(), answer.text(), answer.answer(), answer.source(), answer.kind(), answer.evidence(),
+                answer.answeredAt(), answer.contextQuestion(), answer.feedback(), answer.feedbackDetail(), answer.choices(),
+                answer.conversationId(), answer.replyTo(), answer.conversationStatus(), answer.conversationExpiresAt(),
+                answer.conversationEndedAt(), answer.conversationEndReason(), turns);
     }
 
     @PostMapping("/{id}/feedback")

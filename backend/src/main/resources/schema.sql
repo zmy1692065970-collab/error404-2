@@ -8,6 +8,20 @@ CREATE TABLE IF NOT EXISTS student_question (
 );
 ALTER TABLE student_question ADD COLUMN IF NOT EXISTS feedback_detail VARCHAR(500);
 ALTER TABLE student_question ADD COLUMN IF NOT EXISTS choices VARCHAR(200);
+-- 卡片内对话：每个根问题是一条会话；追问/补充信息留在同一会话里，默认 30 分钟无新消息自动结束
+ALTER TABLE student_question ADD COLUMN IF NOT EXISTS conversation_id BIGINT;
+ALTER TABLE student_question ADD COLUMN IF NOT EXISTS reply_to BIGINT;
+UPDATE student_question SET conversation_id = id WHERE conversation_id IS NULL;
+CREATE TABLE IF NOT EXISTS question_conversation (
+    id BIGINT PRIMARY KEY,
+    student VARCHAR(36) NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    created_at TIMESTAMP NOT NULL,
+    updated_at TIMESTAMP NOT NULL,
+    expires_at TIMESTAMP NOT NULL,
+    ended_at TIMESTAMP,
+    end_reason VARCHAR(16)
+);
 
 CREATE TABLE IF NOT EXISTS student_ticket (
     id VARCHAR(36) PRIMARY KEY, student VARCHAR(36) NOT NULL,

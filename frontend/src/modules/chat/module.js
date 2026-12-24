@@ -66,3 +66,8 @@ export function saveFeedback(id, value, detail) {
   if (detail !== undefined) body.detail = detail
   return api('questions/' + id + '/feedback', body)
 }
+
+/** 结束卡片内对话（手动点击"对话结束"）：结束后该会话不能再追问，需重新提问。 */
+export function endConversation(id) {
+  return api('questions/' + id + '/conversation/end', {})
+}

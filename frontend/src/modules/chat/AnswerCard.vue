@@ -1,15 +1,28 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 const props = defineProps({ item: { type: Object, required: true }, busy: Boolean, historical: Boolean })
-const emit = defineEmits(['choose', 'transfer', 'vote', 'detail'])
+const emit = defineEmits(['choose', 'transfer', 'vote', 'detail', 'followup', 'end'])
 const resultNames = { ANSWERED: '已回答', CLARIFY: '需要补充', RELATED: '相关资料', NO_EVIDENCE: '资料不足', OUT_OF_SCOPE: '超出服务范围', CONFLICT: '资料存在分歧', UNAVAILABLE: '知识服务暂不可用' }
 const votes = { HELPFUL: '有帮助', INCOMPLETE: '信息不全', INCORRECT: '内容有误' }
 const transferText = computed(() => props.item.contextQuestion && props.item.text !== props.item.contextQuestion
   ? props.item.contextQuestion + '（' + props.item.text + '）' : props.item.text)
 const timeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' })
-const resultTone = computed(() => props.item.streaming || props.item.kind === 'ANSWERED' ? 'positive'
-  : ['CONFLICT', 'UNAVAILABLE', 'OUT_OF_SCOPE'].includes(props.item.kind) ? 'critical' : 'caution')
+function toneOf(entry) {
+  if (entry.streaming || entry.kind === 'ANSWERED') return 'positive'
+  return ['CONFLICT', 'UNAVAILABLE', 'OUT_OF_SCOPE'].includes(entry.kind) ? 'critical' : 'caution'
+}
+const resultTone = computed(() => toneOf(props.item))
+const turns = computed(() => Array.isArray(props.item.turns) ? props.item.turns : [])
+const now = ref(Date.now())
+const convActive = computed(() => props.item.conversationStatus === 'ACTIVE'
+  && (!props.item.conversationExpiresAt || new Date(props.item.conversationExpiresAt).getTime() > now.value))
+const canChoose = computed(() => props.item.conversationId == null || convActive.value)
+const conversationVisible = computed(() => Boolean(props.item.conversationId) && (turns.value.length > 0 || convActive.value))
+const endedLabel = computed(() => props.item.conversationEndReason === 'USER' ? '已手动结束'
+  : props.item.conversationEndReason === 'EXPIRED' ? '超时已自动结束' : '已结束')
+const conversationStatus = computed(() => convActive.value ? '进行中 · 30 分钟无新消息自动结束' : endedLabel.value)
+const followDraft = ref('')
 
 const detail = ref(props.item.feedbackDetail || '')
 const detailOpen = ref(false)
@@ -17,18 +30,33 @@ const savedDetail = computed(() => props.item.feedbackDetail || '')
 const detailChanged = computed(() => detail.value.trim() !== savedDetail.value)
 const copied = ref(false)
 let copyTimer
+let clock
 watch(() => [props.item.id, props.item.feedbackDetail], () => {
   detail.value = props.item.feedbackDetail || ''
 })
 watch(() => props.item.id, () => {
   detailOpen.value = false
   copied.value = false
+  followDraft.value = ''
 })
 watch(() => props.item.feedback, value => {
   if (['INCOMPLETE', 'INCORRECT'].includes(value)) detailOpen.value = true
 })
+onMounted(() => {
+  clock = setInterval(() => { now.value = Date.now() }, 10000)
+})
 function submitDetail() {
   emit('detail', props.item, detail.value.trim())
+}
+function sendFollowUp() {
+  const text = followDraft.value.trim()
+  if (!text || props.busy || !convActive.value) return
+  emit('followup', text, props.item)
+  followDraft.value = ''
+}
+function turnTransferText(turn) {
+  return turn.contextQuestion && turn.text !== turn.contextQuestion
+    ? turn.contextQuestion + '（' + turn.text + '）' : turn.text
 }
 async function copyAnswer() {
   const text = String(props.item.answer || '')
@@ -50,7 +78,10 @@ async function copyAnswer() {
   clearTimeout(copyTimer)
   copyTimer = setTimeout(() => { copied.value = false }, 1800)
 }
-onBeforeUnmount(() => clearTimeout(copyTimer))
+onBeforeUnmount(() => {
+  clearTimeout(copyTimer)
+  clearInterval(clock)
+})
 </script>
 
 <template>
@@ -89,13 +120,62 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
 
     <div v-if="item.choices && item.choices.length" class="answer-choices">
       <span>请确认身份</span>
-      <button v-for="choice in item.choices" :key="choice" type="button" :disabled="busy" @click="$emit('choose', choice, item.id)">{{ choice }}</button>
+      <button v-for="choice in item.choices" :key="choice" type="button" :disabled="busy || !canChoose" @click="$emit('choose', choice, item.id)">{{ choice }}</button>
     </div>
 
     <div v-else-if="item.contextQuestion" class="answer-choices">
       <span>{{ item.kind === 'CLARIFY' ? '选择校区' : '更正校区' }}</span>
-      <button v-for="campus in ['东校区', '西校区']" :key="campus" type="button" :class="{ selected: campus === item.evidence?.scope }" :disabled="busy || campus === item.evidence?.scope" @click="$emit('choose', campus, item.id)">{{ campus }}</button>
+      <button v-for="campus in ['东校区', '西校区']" :key="campus" type="button" :class="{ selected: campus === item.evidence?.scope }" :disabled="busy || !canChoose || campus === item.evidence?.scope" @click="$emit('choose', campus, item.id)">{{ campus }}</button>
     </div>
+
+    <!-- 卡片内对话窗口：追问与补充信息直接留在原卡片里，不另开新卡片 -->
+    <section v-if="conversationVisible" class="conversation" aria-label="卡片内对话窗口">
+      <header class="conversation-head">
+        <div class="conversation-title"><i aria-hidden="true" :class="{ live: convActive }"></i><strong>对话窗口</strong></div>
+        <span class="conversation-status" :class="{ live: convActive }">{{ conversationStatus }}</span>
+        <button v-if="convActive" type="button" class="end-conversation" :disabled="busy" @click="$emit('end', item)">对话结束</button>
+      </header>
+
+      <div v-if="turns.length" class="conversation-thread">
+        <div v-for="turn in turns" :key="turn.id" class="conversation-turn" :class="'result-' + toneOf(turn)">
+          <div class="turn-head">
+            <span class="turn-kind">{{ turn.streaming ? '正在生成答复' : (resultNames[turn.kind] || turn.kind) }}</span>
+            <time v-if="!turn.streaming" :datetime="turn.answeredAt">{{ timeFormat.format(new Date(turn.answeredAt)) }}</time>
+          </div>
+          <div class="turn-question"><span class="quote-mark" aria-hidden="true">问</span><span>{{ turn.text }}</span></div>
+          <div class="turn-answer" :aria-busy="turn.streaming || undefined">
+            <span class="answer-ai" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.9 5.3L19 10l-5.1 1.7L12 17l-1.9-5.3L5 10l5.1-1.7L12 3ZM19 16l.7 1.9 1.8.6-1.8.6L19 21l-.7-1.9-1.8-.6 1.8-.6L19 16Z"/></svg></span>
+            <p><span class="answer-text">{{ turn.answer }}</span><span v-if="turn.streaming" class="streaming-caret" aria-hidden="true">▍</span></p>
+          </div>
+          <div v-if="turn.evidence" class="turn-source">
+            <small>资料来源</small>
+            <strong>{{ turn.evidence.title }}</strong>
+            <span>{{ turn.evidence.version }} · {{ turn.evidence.scope }}</span>
+          </div>
+          <div v-if="turn.choices && turn.choices.length" class="answer-choices">
+            <span>请确认身份</span>
+            <button v-for="choice in turn.choices" :key="choice" type="button" :disabled="busy || !convActive" @click="$emit('choose', choice, item.id)">{{ choice }}</button>
+          </div>
+          <footer v-if="!turn.streaming && turn.evidence" class="turn-feedback">
+            <span>这个回答有帮助吗？</span>
+            <div class="feedback-votes" role="group" aria-label="追问回答反馈">
+              <button v-for="(label, value) in votes" :key="value" type="button" :class="['vote-' + value.toLowerCase(), { active: turn.feedback === value }]" :aria-pressed="turn.feedback === value" :disabled="busy" @click="$emit('vote', turn, value)"><span aria-hidden="true">{{ value === 'HELPFUL' ? '✓' : value === 'INCOMPLETE' ? '◐' : '!' }}</span>{{ label }}</button>
+            </div>
+          </footer>
+          <footer v-else-if="!turn.streaming" class="turn-transfer">
+            <button type="button" class="transfer-btn" :disabled="busy" @click="$emit('transfer', turnTransferText(turn))">转人工咨询<span aria-hidden="true">→</span></button>
+          </footer>
+        </div>
+      </div>
+
+      <form v-if="convActive" class="conversation-composer" @submit.prevent="sendFollowUp">
+        <label class="sr-only" :for="'followup-' + item.id">继续追问或补充信息</label>
+        <input :id="'followup-' + item.id" v-model="followDraft" :disabled="busy" maxlength="500" autocomplete="off" placeholder="继续追问或补充信息，例如：需要哪些材料？">
+        <span class="follow-count">{{ followDraft.length }} / 500</span>
+        <button type="submit" class="followup-send" :disabled="busy || !followDraft.trim()">发送</button>
+      </form>
+      <p v-else-if="turns.length" class="conversation-ended">对话已结束，如需继续咨询请在上方重新提问。</p>
+    </section>
 
     <footer v-if="!item.streaming && item.evidence" class="reply-feedback">
       <div class="feedback-row">
@@ -146,7 +226,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
 .reply-answer { display: flex; align-items: flex-start; gap: 9px; margin-top: 10px; padding: 12px 13px; border: 1px solid #e5eef9; border-radius: 13px; background: linear-gradient(135deg, #f8fbff, #f4f8ff); }
 .answer-ai { display: grid; place-items: center; flex: none; width: 25px; height: 25px; margin-top: 1px; border-radius: 8px; background: linear-gradient(135deg, #4c82fb, #6b7ff5); color: #fff; box-shadow: 0 4px 10px #4a73ee2b; }
 .answer-ai svg { width: 15px; height: 15px; }
-.reply-answer p { flex: 1; min-width: 0; margin: 0; color: #263b5c; font-size: .88rem; line-height: 1.9; white-space: pre-wrap; overflow-wrap: anywhere; }
+.reply-answer p, .turn-answer p { flex: 1; min-width: 0; margin: 0; color: #263b5c; font-size: .88rem; line-height: 1.9; white-space: pre-wrap; overflow-wrap: anywhere; }
 .streaming-caret { margin-left: 2px; color: #3b6ef5; animation: caret-blink 1s steps(2, start) infinite; }
 @keyframes caret-blink { to { visibility: hidden; } }
 .source-card { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; margin-top: 11px; padding: 10px 12px; border: 1px solid #d7e7fb; border-radius: 13px; background: linear-gradient(120deg, #f2f8ff, #f5f9ff); }
@@ -169,6 +249,54 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
 .answer-choices button:disabled { opacity: .48; }
 .answer-choices button.selected { border-color: #3b6ef5; background: #3b6ef5; color: #fff; opacity: 1; }
 .answer-choices button.selected:disabled { opacity: 1; }
+
+/* 卡片内对话窗口 */
+.conversation { margin-top: 13px; padding: 12px 12px 11px; border: 1px solid #dce8f7; border-radius: 15px; background: linear-gradient(180deg, #f9fbff, #f6f9ff); }
+.conversation-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.conversation-title { display: inline-flex; align-items: center; gap: 6px; color: #324b75; font-size: .71rem; }
+.conversation-title strong { font-weight: 650; }
+.conversation-title i { width: 7px; height: 7px; border-radius: 50%; background: #b6c3d7; }
+.conversation-title i.live { background: #2fae7c; box-shadow: 0 0 0 3px #2fae7c22; }
+.conversation-status { color: #8494ad; font-size: .62rem; line-height: 1.5; }
+.conversation-status.live { color: #3b7a64; }
+.end-conversation { margin-left: auto; padding: 4px 11px; border: 1px solid #e3c6c1; border-radius: 999px; background: #fff; color: #a54a40; font-size: .65rem; font-weight: 600; line-height: 1.5; white-space: nowrap; transition: background .15s, border-color .15s; }
+.end-conversation:hover:enabled { border-color: #dda9a2; background: #fff3f1; }
+.end-conversation:disabled { opacity: .5; }
+.conversation-thread { display: grid; gap: 9px; margin-top: 10px; }
+.conversation-turn { padding: 9px 10px; border: 1px solid #e1eaf6; border-radius: 11px; background: #fff; }
+.conversation-turn.result-caution { border-color: #f1e0bd; background: #fffdf8; }
+.conversation-turn.result-critical { border-color: #f1d3ce; background: #fffafa; }
+.turn-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.turn-kind { color: #2a7a5f; font-size: .61rem; font-weight: 650; }
+.conversation-turn.result-caution .turn-kind { color: #99640f; }
+.conversation-turn.result-critical .turn-kind { color: #ad4238; }
+.turn-head time { color: #9aa8bc; font-size: .58rem; }
+.turn-question { display: flex; align-items: flex-start; gap: 6px; margin-top: 6px; color: #2d4266; font-size: .79rem; font-weight: 650; line-height: 1.65; overflow-wrap: anywhere; }
+.turn-question .quote-mark { width: 19px; height: 19px; border-radius: 6px; font-size: .58rem; }
+.turn-answer { display: flex; align-items: flex-start; gap: 8px; margin-top: 7px; }
+.turn-answer .answer-ai { width: 21px; height: 21px; border-radius: 7px; }
+.turn-answer .answer-ai svg { width: 12px; height: 12px; }
+.turn-answer p { font-size: .8rem; line-height: 1.8; }
+.turn-source { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 8px; margin-top: 7px; padding: 6px 8px; border: 1px solid #dce9fb; border-radius: 9px; background: #f4f9ff; }
+.turn-source small { color: #5d7fbf; font-size: .57rem; font-weight: 700; }
+.turn-source strong { flex: 1; min-width: 0; color: #2c4874; font-size: .7rem; font-weight: 650; line-height: 1.5; overflow-wrap: anywhere; }
+.turn-source span { color: #6d84aa; font-size: .58rem; white-space: nowrap; }
+.turn-feedback { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; margin-top: 8px; }
+.turn-feedback>span { color: #6d7f9c; font-size: .62rem; }
+.turn-feedback .feedback-votes button { padding: 3px 7px; font-size: .61rem; }
+.turn-transfer { display: flex; justify-content: flex-end; margin-top: 8px; }
+.turn-transfer .transfer-btn { padding: 4px 9px; font-size: .63rem; }
+.conversation-composer { display: flex; align-items: center; gap: 7px; margin-top: 10px; padding: 5px 6px 5px 10px; border: 1px solid #d6e2f2; border-radius: 12px; background: #fff; transition: border-color .15s, box-shadow .15s; }
+.conversation-composer:focus-within { border-color: #7fa4f4; box-shadow: 0 0 0 3px #3b6ef518; }
+.conversation-composer input { flex: 1; min-width: 0; height: 32px; padding: 0; border: 0; outline: 0; background: transparent; color: #1f3355; font-size: .78rem; }
+.conversation-composer input::placeholder { color: #9fadc2; }
+.follow-count { flex: none; color: #a3b0c4; font-size: .58rem; font-variant-numeric: tabular-nums; }
+.followup-send { flex: none; padding: 7px 14px; border: 0; border-radius: 9px; background: linear-gradient(135deg, #3d6ef5, #5885f8); color: #fff; font-size: .72rem; font-weight: 650; line-height: 1.5; transition: filter .15s; }
+.followup-send:hover:enabled { filter: brightness(1.05); }
+.followup-send:disabled { background: #c9d7f4; }
+.conversation-ended { margin: 8px 2px 0; color: #8a99b1; font-size: .63rem; line-height: 1.6; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+
 .reply-feedback { margin-top: 13px; padding-top: 12px; border-top: 1px solid #edf2f9; }
 .feedback-row { display: flex; align-items: center; flex-wrap: wrap; gap: 7px 10px; }
 .feedback-prompt { display: flex; flex-direction: column; gap: 1px; flex: 1 1 110px; min-width: 110px; }
@@ -220,5 +348,10 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   .feedback-votes button { flex: 1; justify-content: center; }
   .detail-toggle { margin-left: auto; }
   .transfer-btn { width: 100%; justify-content: center; }
+  .conversation { padding: 10px 9px 9px; }
+  .conversation-composer { flex-wrap: wrap; }
+  .conversation-composer input { flex-basis: 100%; }
+  .follow-count { margin-left: auto; }
+  .conversation-turn .answer-choices button { flex: 1; }
 }
 </style>
