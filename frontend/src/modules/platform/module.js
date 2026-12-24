@@ -2,9 +2,9 @@
  * 平台与权限前端接口（成员 A）：统一封装 /api/v1 请求，
  * 失败时抛出带 status / message / requestId 的 Error，由页面展示真实原因，不伪造成功。
  */
-export async function api(path, data, { method } = {}) {
+export async function api(path, data, { method, timeout = 10000 } = {}) {
   const verb = method || (data === undefined ? 'GET' : 'POST')
-  const options = { method: verb, cache: 'no-store', signal: AbortSignal.timeout(10000) }
+  const options = { method: verb, cache: 'no-store', signal: AbortSignal.timeout(timeout) }
   if (data !== undefined) {
     options.headers = { 'Content-Type': 'application/json' }
     options.body = JSON.stringify(data)

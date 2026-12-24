@@ -33,6 +33,81 @@ class TicketCompletionTest {
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate db;
 
+    private void change(MockHttpSession user, String id, String action, Map<String, ?> data, int expected) throws Exception {
+        var response = api.perform(post("/api/v1/tickets/{id}/{action}", id, action).session(user)
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(data))).andReturn().getResponse();
+        assertEquals(expected, response.getStatus(), response.getContentAsString(StandardCharsets.UTF_8));
+    }
+
+    @Test void assistantUsesPublishedKnowledgeAndNeverSendsOrLeaksNotes() throws Exception {
+        // 生产初始化不再内置教学示例知识，测试自行准备一条已发布资料。
+        db.update("MERGE INTO knowledge_item (id, code, title, category, owner, published_version_id) KEY (id) VALUES (?,?,?,?,?,?)",
+                "k-test-card", "K-TEST-CARD", "校园卡挂失与补卡", "校园卡", "校园卡服务中心", "v-test-card-1");
+        db.update("MERGE INTO knowledge_version (id, item_id, version_no, status, body, applicability, source_title, valid_from, valid_to) KEY (id) VALUES (?,?,?,?,?,?,?,DATE '2025-01-01', DATE '2030-12-31')",
+                "v-test-card-1", "k-test-card", "v1.0", "已发布",
+                "先通过校园卡服务入口办理挂失，防止卡片继续使用。随后查看补卡说明，核对所需证件和领卡方式。",
+                "在校学生", "教学示例指南");
+        var student = TestStudents.register(api);
+        var agent = login("agent01");
+        var id = idOf(submit(student, Map.of("text", "校园卡丢了怎么挂失", "department", "校园卡服务中心", "consent", true), 201));
+        change(agent, id, "notes", Map.of("body", "绝不能进入摘要的内部备注"), 204);
+        change(student, id, "assist", Map.of(), 403);
+        change(agent, id, "assist", Map.of("draft", "长".repeat(1001)), 400);
+        var result = api.perform(post("/api/v1/tickets/{id}/assist", id).session(agent)
+                .contentType(MediaType.APPLICATION_JSON).content("{}")).andReturn().getResponse();
+        assertEquals(200, result.getStatus());
+        var output = json.readTree(result.getContentAsString(StandardCharsets.UTF_8));
+        assertFalse(output.toString().contains("内部备注"));
+        assertEquals("资料摘录", output.path("mode").asText());
+        assertTrue(output.path("reply").asText().contains("挂失"));
+        assertEquals(0, detail(student, id).path("messages").size());
+        accept(agent,id);
+        assertTrue(detail(agent,id).at("/ticket/firstReplyAt").isNull());
+        reply(agent,id,"已核实");
+        assertTrue(detail(agent,id).at("/ticket/firstReplyAt").isTextual());
+    }
+
+    @Test void routingNotesAndRatingsRespectVisibilityAndState() throws Exception {
+        var student = TestStudents.register(api);
+        var another = TestStudents.register(api);
+        var agent = login("agent01");
+        Map<String,Object> input = Map.of("text", "报修进度", "department", "教务处", "consent", true,
+                "requestId", UUID.randomUUID().toString());
+        String id = idOf(submit(student, input, 201));
+        change(student, id, "notes", Map.of("body", "测试"), 403);
+        change(agent, id, "notes", Map.of("body", "私有交接记录"), 204);
+        assertFalse(detail(student, id).toString().contains("私有交接记录"));
+        assertTrue(detail(agent, id).toString().contains("私有交接记录"));
+        change(agent, id, "priority", Map.of("priority", "未知"), 400);
+        change(agent, id, "priority", Map.of("priority", "紧急"), 204);
+        accept(agent, id);
+        change(agent, id, "transfer", Map.of("department", "教务处", "reason", "重复"), 400);
+        change(agent, id, "transfer", Map.of("department", "后勤保障处", "reason", "设施报修"), 409);
+        change(another, id, "transfer-consent", Map.of("allowed", true), 404);
+        change(student, id, "transfer-consent", Map.of("allowed", true), 204);
+        change(agent, id, "transfer", Map.of("department", "后勤保障处", "reason", "设施报修"), 204);
+        change(agent, id, "transfer", Map.of("department", "教务处", "reason", "再次转交"), 409);
+        assertEquals(id, idOf(submit(student, input, 201)));
+        var moved = detail(agent, id);
+        assertStatus(moved, "待受理");
+        assertEquals("紧急", moved.at("/ticket/priority").asText());
+        assertEquals("后勤保障处", moved.at("/ticket/department").asText());
+        assertFalse(moved.toString().contains("私有交接记录"));
+        assertTrue(detail(student, id).at("/messages/0/body").asText().contains("设施报修"));
+        change(student, id, "rating", Map.of("stars", 5), 409);
+        accept(agent, id);
+        reply(agent, id, "已维修");
+        change(student, id, "close", Map.of(), 200);
+        change(agent, id, "notes", Map.of("body", "已关闭"), 409);
+        change(another, id, "rating", Map.of("stars", 5), 404);
+        change(student, id, "rating", Map.of("stars", 6), 400);
+        change(student, id, "rating", Map.of("stars", 5), 204);
+        change(student, id, "rating", Map.of("stars", 3), 409);
+        assertEquals(5, detail(agent, id).at("/ticket/rating").asInt());
+        change(student, id, "reopen", Map.of(), 200);
+        assertTrue(detail(student, id).at("/ticket/rating").isNull());
+    }
+
     @Test void requestIdMakesCreationIdempotentAndScopedToStudent() throws Exception {
         MockHttpSession student = TestStudents.register(api);
         MockHttpSession otherStudent = TestStudents.register(api);
