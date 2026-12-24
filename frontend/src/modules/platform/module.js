@@ -61,3 +61,8 @@ export const staffAdmin = {
   create: (form) => api('platform/staff', form),
   update: (id, form) => api('platform/staff/' + encodeURIComponent(id), form, { method: 'PUT' })
 }
+
+/** 系统管理首页的只读聚合数据（仅系统管理员） */
+export const adminApi = {
+  overview: () => api('platform/overview')
+}

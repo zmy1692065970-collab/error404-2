@@ -43,9 +43,11 @@
 - `GET /api/v1/auth/me` 返回 `{kind, id, username, name, role, departments}`；`kind` 为 `STUDENT` 或 `STAFF`，`role` 为 `STUDENT / AGENT / STAFF / ADMIN`；
 - 知识运营台 `/api/v1/admin/knowledge/**` 只允许知识维护工作人员（`STAFF`），不再使用 `X-Admin-User / X-Admin-Role` 模拟请求头；
 - 客服按授权部门处理咨询单：后端调用 `PlatformSession.requireDepartment(session, 部门)`（授权部门写在 `staff_account.departments`）；
-- 系统管理员登录后进入「系统管理」控制台：审计事件查询/清理与工作人员账号、角色、授权部门管理；相关接口仅管理员可用：
+- 系统管理员登录后进入「系统管理」控制台，含「运行概览」「审计事件」「账号与权限」：概览展示账号启用率、角色分布、客服部门覆盖、近 7 日审计趋势、近 30 天高频动作、最近失败/拒绝事件与只读平台数据；点击告警可跳到对应审计筛选。相关接口仅管理员可用：
+  - `GET /api/v1/platform/overview`（只读聚合，不返回口令、会话或业务正文）
   - `GET /api/v1/platform/staff`、`POST /api/v1/platform/staff`、`PUT /api/v1/platform/staff/{id}`、`GET /api/v1/platform/staff/meta`
   - `GET /api/v1/platform/audit-events?result=&actor=&limit=`、`POST /api/v1/platform/audit-events/cleanup`
+  - 「审计事件」按结果/主体筛选并以卡片展示，可将当前筛选结果导出为带 BOM 的 CSV（单元格做 CSV 转义与公式注入防护）；「账号与权限」支持搜索筛选、新建/编辑、角色切换、客服部门授权、启停与重置密码。
   - 角色/部门变更在该账号下一次请求立即生效，停用后现有会话立即失效；
 - 统一身份认证（SSO）适配位：`POST /api/v1/auth/sso/login {ticket}`；配置 `CAMPUS_SSO_VERIFY_URL`（或 `campus.sso.verify-url`）后向学校校验服务提交票据；未配置/不可用时返回 503，不默认放行；工作人员角色与部门始终以本系统 `staff_account` 为准（真实学校接口仍待核实 AS-01）；
 - 审计保留清理：默认保留 180 天（候选，`campus.audit.retention-days`），每天 03:30 清理并写 `AUDIT_RETENTION_CLEANED` 审计，管理员也可在控制台手动触发；

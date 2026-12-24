@@ -183,4 +183,38 @@ class PlatformAdminTest {
                 "SELECT COUNT(*) FROM audit_event WHERE action='ACCESS_DENIED' AND target_type='STAFF_ADMIN'",
                 Integer.class) >= 2);
     }
+
+    @Test void adminOverviewAggregatesAccountsAndAuditWithoutGrantingOperations() throws Exception {
+        api.perform(get("/api/v1/platform/overview")).andExpect(status().isUnauthorized());
+        api.perform(get("/api/v1/platform/overview").session(staffLogin("staff01", "staff123")))
+                .andExpect(status().isForbidden());
+        api.perform(get("/api/v1/platform/overview").session(staffLogin("agent01", "staff123")))
+                .andExpect(status().isForbidden());
+
+        MockHttpSession admin = staffLogin("admin01", "staff123");
+        String body = api.perform(get("/api/v1/platform/overview").session(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.generatedAt").isNotEmpty())
+                .andExpect(jsonPath("$.staff.byRole.STAFF").isNumber())
+                .andExpect(jsonPath("$.staff.byRole.AGENT").isNumber())
+                .andExpect(jsonPath("$.staff.byRole.ADMIN").isNumber())
+                .andExpect(jsonPath("$.staff.coverage.教务处").isNumber())
+                .andExpect(jsonPath("$.audit.trend.length()").value(7))
+                .andExpect(jsonPath("$.retentionDays").value(180))
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        var overview = json.readTree(body);
+        long staffTotal = overview.path("staff").path("total").asLong();
+        long enabled = overview.path("staff").path("enabled").asLong();
+        assertEquals(db.queryForObject("SELECT COUNT(*) FROM staff_account", Long.class), staffTotal);
+        assertEquals(staffTotal - enabled, overview.path("staff").path("disabled").asLong());
+        long roleSum = 0;
+        var roleCounts = overview.path("staff").path("byRole").fields();
+        while (roleCounts.hasNext()) roleSum += roleCounts.next().getValue().asLong();
+        assertEquals(staffTotal, roleSum, "accounts are grouped by role");
+        assertEquals(db.queryForObject("SELECT COUNT(*) FROM student_account", Long.class),
+                overview.path("students").asLong());
+        assertEquals(db.queryForObject("SELECT COUNT(*) FROM audit_event", Long.class),
+                overview.path("audit").path("total").asLong());
+        assertTrue(overview.path("staff").path("coverage").path("教务处").asLong() >= 1);
+    }
 }
