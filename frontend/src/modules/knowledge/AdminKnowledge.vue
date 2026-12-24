@@ -32,6 +32,7 @@ const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize))
 const showValidity = ref(false)
 const validityForm = ref({ versionId: '', title: '', validFrom: '', validTo: '' })
 const validityError = ref('')
+const detailItem = ref(null)
 
 function blank() {
   return { versionId: null, title: '', category: '校园卡', body: '', applicability: '各校区学生', sourceTitle: '校园事务服务台', validFrom: today(), validTo: '' }
@@ -144,6 +145,9 @@ function startEdit(item) {
   importError.value = ''
   importNotice.value = ''
   showForm.value = true
+}
+function openDetail(item) {
+  detailItem.value = item
 }
 async function importFile(event) {
   const file = event.target.files && event.target.files[0]
@@ -303,6 +307,7 @@ onMounted(() => run(load))
             <div><dt>更新时间</dt><dd>{{ (item.updatedAt || '').replace('T', ' ').slice(0, 16) }}</dd></div>
           </dl>
           <footer class="kacts">
+            <button class="ghost" :disabled="busy" @click="openDetail(item)">查看详情</button>
             <button v-if="canEdit(item)" class="ghost" :disabled="busy" @click="startEdit(item)">编辑</button>
             <button v-if="canSubmit(item)" class="primary sm" :disabled="busy" @click="act(item, 'submit')">提交审核</button>
             <button v-if="canWithdraw(item)" class="ghost" :disabled="busy" @click="act(item, 'withdraw')">撤回</button>
@@ -398,6 +403,31 @@ onMounted(() => run(load))
         </div>
       </form>
     </div>
+
+    <div v-if="detailItem" class="veil" @click.self="detailItem = null">
+      <section class="sheet detail-sheet" role="dialog" aria-modal="true" aria-labelledby="k-detail-title">
+        <header class="detail-head">
+          <div class="khead">
+            <span class="code">{{ detailItem.code }}</span>
+            <h2 id="k-detail-title">{{ detailItem.title }}</h2>
+            <span class="pill" :data-status="detailItem.status">{{ detailItem.status }}</span>
+          </div>
+          <button type="button" class="ghost" @click="detailItem = null">关闭</button>
+        </header>
+        <dl class="detail-meta">
+          <div><dt>分类</dt><dd>{{ detailItem.category }}</dd></div>
+          <div><dt>版本</dt><dd>{{ detailItem.versionNo }}</dd></div>
+          <div><dt>适用范围</dt><dd>{{ detailItem.applicability || '—' }}</dd></div>
+          <div><dt>来源</dt><dd>{{ detailItem.sourceTitle || '—' }}</dd></div>
+          <div><dt>有效期</dt><dd>{{ detailItem.validFrom }} → {{ detailItem.validTo || '长期' }}</dd></div>
+          <div><dt>编辑人</dt><dd>{{ detailItem.owner || '—' }}</dd></div>
+          <div v-if="detailItem.submitter"><dt>提交人</dt><dd>{{ detailItem.submitter }}</dd></div>
+          <div><dt>更新时间</dt><dd>{{ (detailItem.updatedAt || '').replace('T', ' ').slice(0, 16) }}</dd></div>
+        </dl>
+        <h3 class="detail-label">正文</h3>
+        <div class="detail-body">{{ detailItem.body || '（暂无正文）' }}</div>
+      </section>
+    </div>
   </div>
 </template>
 
@@ -463,5 +493,15 @@ onMounted(() => run(load))
 .sheet textarea { resize:vertical; line-height:1.7 }
 .pair { display:grid; grid-template-columns:1fr 1fr; gap:14px }
 .sheet-actions { display:flex; justify-content:flex-end; gap:10px; margin-top:20px }
+.detail-sheet { width:min(100%,760px) }
+.detail-head { display:flex; align-items:flex-start; justify-content:space-between; gap:14px }
+.detail-head .khead { flex:1; min-width:0 }
+.detail-head .khead h2 { font-size:1.35rem }
+.detail-meta { display:grid; grid-template-columns:1fr 1fr; gap:10px 24px; margin:16px 0 0; padding:14px 16px; background:#f7faff; border:1px solid #e3ebf7; border-radius:12px; color:var(--muted); font-size:.82rem }
+.detail-meta div { display:flex; gap:8px; min-width:0 }
+.detail-meta dt { flex:none; font-weight:600; color:#7c8aa6 }
+.detail-meta dd { margin:0; min-width:0; word-break:break-word }
+.detail-label { margin:18px 0 8px; font-size:.86rem; font-weight:600; color:#33446a }
+.detail-body { max-height:50svh; overflow:auto; white-space:pre-wrap; word-break:break-word; line-height:1.85; background:#fbfcff; border:1px solid #e3ebf7; border-radius:12px; padding:14px 16px; color:#33446a; font-size:.92rem }
 @media(max-width:760px) { .identity { display:none } .pair { grid-template-columns:1fr } .kmeta { gap:8px 16px } }
 </style>
