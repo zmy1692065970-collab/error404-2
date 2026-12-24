@@ -19,13 +19,16 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/api/v1/tickets")
 class TicketController {
-    record Submission(String text, String department, boolean consent, String requestId) {}
+    record Submission(String text, String department, boolean consent, boolean transferAllowed, String requestId) {}
     record Reply(String body) {}
 
     private final TicketService service;
     private final AuditService audit;
 
-    TicketController(TicketService service, AuditService audit) {
+    private final TicketAssistant assistant;
+
+    TicketController(TicketService service, AuditService audit, TicketAssistant assistant) {
+        this.assistant = assistant;
         this.service = service;
         this.audit = audit;
     }
@@ -43,7 +46,7 @@ class TicketController {
                 || !StaffAccountService.DEPARTMENTS.contains(requested.get(0))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
-        return service.create(student, text, requested.get(0), input.requestId());
+        return service.create(student, text, requested.get(0), input.requestId(), input.transferAllowed());
     }
 
     /** 学生只能看到自己提交的咨询单。 */
@@ -66,7 +69,7 @@ class TicketController {
     @GetMapping("/{id}")
     Detail detail(HttpSession session, @PathVariable String id) {
         Access access = access(session, id);
-        return service.detail(access.row());
+        return access.agent() ? service.agentDetail(access.row()) : service.detail(access.row());
     }
 
     /** 发送消息：学生追问（本人）或客服回复（授权部门 AGENT），身份来自服务端会话。 */
@@ -111,6 +114,68 @@ class TicketController {
     Detail withdraw(HttpSession session, @PathVariable String id) {
         Access access = studentOwn(session, id);
         return service.withdraw(access.identity(), access.row());
+    }
+
+    record AssistInput(String draft) {}
+
+    @PostMapping("/{id}/assist")
+    TicketAssistant.Suggestion assist(HttpSession session, @PathVariable String id, @RequestBody AssistInput input) {
+        Access a = agent(session, id);
+        String draft = input.draft() == null ? "" : input.draft().strip();
+        if (draft.length() > 1000) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "草稿过长");
+        var before = service.agentDetail(a.row());
+        var suggestion = assistant.suggest(before, draft);
+        // 生成可能耗时较长，重新核对部门和消息，避免使用已转交或过时的对话。
+        var current = service.agentDetail(a.row());
+        if (!current.ticket().equals(before.ticket())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "咨询已有更新，请刷新后重新生成");
+        }
+        return suggestion;
+    }
+
+    record Transfer(String department, String reason) {}
+    record Priority(String priority) {}
+    record Rating(Integer stars) {}
+    record Consent(boolean allowed) {}
+
+    @PostMapping("/{id}/transfer-consent")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void consent(HttpSession session, @PathVariable String id, @RequestBody Consent input) {
+        Access a = studentOwn(session, id);
+        service.consent(a.identity(), a.row(), input.allowed());
+    }
+
+    private Access agent(HttpSession session, String id) {
+        PlatformSession.requireRole(session, PlatformRole.AGENT);
+        return access(session, id);
+    }
+
+    @PostMapping("/{id}/notes")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void note(HttpSession session, @PathVariable String id, @RequestBody Reply input) {
+        Access a = agent(session, id);
+        service.note(a.identity(), a.row(), input.body());
+    }
+
+    @PostMapping("/{id}/priority")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void priority(HttpSession session, @PathVariable String id, @RequestBody Priority input) {
+        Access a = agent(session, id);
+        service.prioritize(a.identity(), a.row(), input.priority());
+    }
+
+    @PostMapping("/{id}/transfer")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void transfer(HttpSession session, @PathVariable String id, @RequestBody Transfer input) {
+        Access a = agent(session, id);
+        service.transfer(a.identity(), a.row(), input.department(), input.reason());
+    }
+
+    @PostMapping("/{id}/rating")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void rate(HttpSession session, @PathVariable String id, @RequestBody Rating input) {
+        Access a = studentOwn(session, id);
+        service.rate(a.identity(), a.row(), input.stars() == null ? 0 : input.stars());
     }
 
     private record Access(PlatformIdentity identity, Row row, boolean agent) {}

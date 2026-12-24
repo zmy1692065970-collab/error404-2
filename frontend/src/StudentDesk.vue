@@ -1,9 +1,9 @@
 <script setup>
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, onMounted, onUnmounted } from 'vue'
 
 import { api } from './modules/platform/module.js'
 import ChatPanel from './modules/chat/ChatPanel.vue'
-import { closeTicket, createTicket, departmentOptions, getTicket, listTickets, reopenTicket, sendTicketMessage, withdrawTicket } from './modules/tickets/module.js'
+import { transferConsent, rateTicket, closeTicket, createTicket, departmentOptions, getTicket, listTickets, reopenTicket, sendTicketMessage, withdrawTicket } from './modules/tickets/module.js'
 import StudentOverview from './StudentOverview.vue'
 
 defineProps({ student: Object })
@@ -11,7 +11,7 @@ const emit = defineEmits(['logout'])
 const pages = ['服务首页', '在线问答', '问答记录', '人工咨询']
 const navMeta = { '服务首页': '概览与快捷入口', '在线问答': '查办事指引', '问答记录': '回看历史答复', '人工咨询': '部门跟进处理' }
 const page = ref(pages[0])
-const summary = ref(''), department = ref('学生事务中心'), consent = ref(false)
+const summary = ref(''), department = ref('学生事务中心'), consent = ref(false), transferAllowed = ref(false)
 const summaryInput = ref(null)
 const chatRef = ref(null)
 const chatBusy = ref(false), tickets = ref([])
@@ -75,7 +75,7 @@ function syncOverviewData({ tickets: latestTickets }) {
   if (ticketFilter.value !== '全部' && !tickets.value.some(ticket => ticket.status === ticketFilter.value)) ticketFilter.value = '全部'
 }
 function transfer(question) {
-  summary.value = question; consent.value = false
+  summary.value = question; consent.value = false; transferAllowed.value = false
   navigate('人工咨询')
 }
 function newRequestId() {
@@ -83,17 +83,17 @@ function newRequestId() {
 }
 function submitTicket() {
   const text = summary.value.trim()
-  const signature = JSON.stringify([text, department.value])
+  const signature = JSON.stringify([text, department.value, transferAllowed.value])
   if (ticketRequestSignature !== signature) {
     ticketRequestSignature = signature
     ticketRequestId = newRequestId()
   }
   const requestId = ticketRequestId
   run(async () => {
-    const created = await createTicket({ text, department: department.value, consent: consent.value, requestId })
+    const created = await createTicket({ text, department: department.value, consent: consent.value, transferAllowed: transferAllowed.value, requestId })
     if (!tickets.value.some(ticket => ticket.id === created.id)) tickets.value.unshift(created)
     ticketFilter.value = '全部'
-    summary.value = ''; consent.value = false; ticketRequestId = ''; ticketRequestSignature = ''
+    summary.value = ''; consent.value = false; transferAllowed.value = false; ticketRequestId = ''; ticketRequestSignature = ''
     notice.value = '咨询已提交，可在“我的咨询单”查看受理状态。'
   })
 }
@@ -140,8 +140,50 @@ async function openTicket(ticket) {
     ticketError.value = failure.message || '暂时无法读取咨询单，请稍后重试。'
   } finally { ticketBusy.value = false }
 }
+const stars = ref(0)
+function toggleConsent() {
+  const allow = !activeTicket.value.transferAllowed
+  if (allow && !confirm('同意将本单及全部对话转交其他承接部门一次？')) return
+  ticketAction(async () => {
+    await transferConsent(activeTicket.value.id, allow)
+    await refreshTicket()
+    ticketNotice.value = allow ? '已授权转交一次。' : '已取消转交授权。'
+  })
+}
+function evaluateService() {
+  ticketAction(async () => {
+    await rateTicket(activeTicket.value.id, stars.value)
+    await refreshTicket()
+    ticketNotice.value = '感谢你的评价。'
+  })
+}
+let timer, checking = false
+async function checkUpdates() {
+  if (document.hidden || page.value !== '人工咨询' || busy.value || ticketBusy.value || checking) return
+  checking = true
+  const before = activeTicket.value
+  const previous = tickets.value
+  try {
+    const fresh = await listTickets()
+    if (busy.value || ticketBusy.value || before !== activeTicket.value || tickets.value !== previous) return
+    const changed = fresh.find(t => t.id === before?.id && t.updatedAt !== before.updatedAt)
+    if (changed) {
+      const result = await getTicket(changed.id)
+      if (ticketBusy.value || before !== activeTicket.value) return
+      activeTicket.value = result.ticket
+      activeMessages.value = result.messages
+      ticketNotice.value = '咨询进度已更新，当前承接部门为' + result.ticket.department + '。'
+    }
+    syncOverviewData({ tickets: fresh })
+  } catch (e) {
+    if (before && before === activeTicket.value) ticketError.value = e.message
+  } finally { checking = false }
+}
+onMounted(() => { timer = setInterval(checkUpdates, 30000) })
+onUnmounted(() => clearInterval(timer))
 function closeDetail() {
   if (ticketBusy.value) return
+  stars.value = 0
   activeTicket.value = null; activeMessages.value = []; ticketError.value = ''; ticketNotice.value = ''
 }
 async function refreshTicket() {
@@ -176,6 +218,7 @@ function closeActiveTicket() {
 }
 function reopenActiveTicket() {
   ticketAction(async () => {
+    stars.value = 0
     await reopenTicket(activeTicket.value.id); await refreshTicket(); ticketNotice.value = '已重新开启咨询单，等待客服再次受理。'
   })
 }
@@ -271,6 +314,10 @@ function reopenActiveTicket() {
               <span>同意将上述问题描述共享给所选的承接部门</span>
             </label>
 
+            <label class="consult-check">
+              <input v-model="transferAllowed" type="checkbox" :disabled="busy">
+              <span>可选：允许客服将本单及对话转交其他承接部门一次</span>
+            </label>
             <div class="form-actions">
               <p>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
@@ -316,7 +363,7 @@ function reopenActiveTicket() {
                 </div>
                 <p class="ticket-dept">{{ t.department }}</p>
                 <h3>{{ t.text }}</h3>
-                <p v-if="t.lastMessage" class="ticket-latest"><span>{{ t.lastMessageBy === student.username ? '我的补充' : `${t.lastMessageBy || '客服'} 回复` }}</span>{{ t.lastMessage }}</p>
+                <p v-if="t.lastMessage" class="ticket-latest"><span>{{ t.lastKind === 'SYSTEM' ? '部门转交' : t.lastMessageBy === student.username ? '我的补充' : `${t.lastMessageBy || '客服'} 回复` }}</span>{{ t.lastMessage }}</p>
                 <footer><span>咨询单编号</span><code>{{ shortId(t.id) }}</code><button type="button" class="ticket-open" :disabled="busy || ticketBusy" @click="openTicket(t)">查看进展与回复 →</button></footer>
               </article>
             </div>
@@ -357,8 +404,8 @@ function reopenActiveTicket() {
           <p v-if="ticketNotice" role="status" class="dialog-notice">{{ ticketNotice }}</p>
           <div class="dialog-messages" aria-live="polite">
             <p v-if="!activeMessages.length" class="dialog-empty">客服还没有回复。你可以继续补充信息，回复会显示在这里。</p>
-            <article v-for="m in activeMessages" :key="m.id" class="dialog-message" :class="m.authorKind === 'AGENT' ? 'from-agent' : 'from-student'">
-              <header><strong>{{ m.authorKind === 'AGENT' ? `${m.authorName || '客服'} · 客服` : '我' }}</strong><time :datetime="m.createdAt">{{ formatTime(m.createdAt) }}</time></header>
+            <article v-for="m in activeMessages" :key="m.id" class="dialog-message" :class="m.authorKind !== 'STUDENT' ? 'from-agent' : 'from-student'">
+              <header><strong>{{ m.authorKind === 'SYSTEM' ? '部门转交' : m.authorKind === 'AGENT' ? `${m.authorName || '客服'} · 客服` : '我' }}</strong><time :datetime="m.createdAt">{{ formatTime(m.createdAt) }}</time></header>
               <p>{{ m.body }}</p>
             </article>
           </div>
@@ -369,9 +416,21 @@ function reopenActiveTicket() {
             <span v-else-if="activeTicket.status === '已撤销'" class="dialog-guidance">咨询单已撤销，如仍需帮助请重新提交。</span>
             <button v-if="activeTicket.status === '已回复'" type="button" class="dialog-btn primary" :disabled="ticketBusy" @click="closeActiveTicket">确认已解决</button>
             <button v-else-if="activeTicket.status === '已关闭'" type="button" class="dialog-btn" :disabled="ticketBusy" @click="reopenActiveTicket">重新开启</button>
+            <button v-if="!isTerminal(activeTicket.status)" type="button" class="dialog-btn" :disabled="ticketBusy" @click="toggleConsent">{{ activeTicket.transferAllowed ? '取消转交授权' : '允许转交一次' }}</button>
             <button v-if="!isTerminal(activeTicket.status)" type="button" class="dialog-btn danger" :disabled="ticketBusy" @click="withdrawActiveTicket">撤销咨询</button>
           </div>
-          <form class="dialog-composer" @submit.prevent="sendReply">
+          <div v-if="activeTicket.status === '已关闭'" class="dialog-composer">
+            <strong v-if="activeTicket.rating">我的服务评价 · {{ activeTicket.rating }} 星</strong>
+            <form v-else @submit.prevent="evaluateService">
+              <strong>这次服务让你满意吗？</strong>
+              <div class="dialog-composer-foot">
+                <div><button v-for="i in 5" :key="i" type="button" class="rating-star" :aria-label="i+'星'" :aria-pressed="stars===i" :disabled="ticketBusy" @click="stars=i">{{ i <= stars ? '★' : '☆' }}</button></div>
+                <small>{{ ['','非常不满意','不满意','一般','满意','非常满意'][stars] }}</small>
+                <button class="dialog-send" :disabled="!stars || ticketBusy">提交评价</button>
+              </div>
+            </form>
+          </div>
+          <form v-else-if="!isTerminal(activeTicket.status)" class="dialog-composer" @submit.prevent="sendReply">
             <label for="ticket-reply">补充说明</label>
             <textarea id="ticket-reply" v-model="replyDraft" :disabled="ticketBusy || isTerminal(activeTicket.status)" maxlength="1000" rows="2" :placeholder="replyPlaceholder(activeTicket)"></textarea>
             <div class="dialog-composer-foot">
@@ -386,6 +445,8 @@ function reopenActiveTicket() {
 </template>
 
 <style scoped>
+.rating-star{font-size:1.45rem;border:0;background:transparent;color:#c67a08;padding:2px}
+.dialog-composer-foot{flex-wrap:wrap}
 .workspace.student-workspace { --serif: 'Noto Serif CJK SC', 'Songti SC', 'STSong', 'SimSun', serif; display: grid; grid-template-columns: 254px minmax(0, 1fr); min-height: 100svh; color: #172947; background: radial-gradient(circle at 96% 2%, #e2edff80 0%, transparent 31%), radial-gradient(circle at 15% 96%, #eee8ff5c 0%, transparent 30%), #f4f7fd; }
 .student-workspace .student-rail { position: sticky; top: 0; z-index: 20; align-self: start; display: flex; flex-direction: column; width: 100%; height: 100svh; padding: 31px 19px 19px; overflow: hidden; color: #243a5e; background: radial-gradient(circle at 8% 4%, #dcebff 0%, transparent 32%), radial-gradient(circle at 93% 84%, #e9e7ff80 0%, transparent 30%), linear-gradient(180deg, #ffffff 0%, #f9fbff 58%, #eef4ff 100%); border: 0; border-right: 1px solid #e0e9f6; box-shadow: 8px 0 28px #27477e0d; }
 .student-rail::before { content: ''; position: absolute; top: -78px; right: -105px; width: 245px; height: 245px; border: 1px solid #8db1ef30; border-radius: 50%; box-shadow: 0 0 0 27px #8db1ef12, 0 0 0 54px #8db1ef09; pointer-events: none; }

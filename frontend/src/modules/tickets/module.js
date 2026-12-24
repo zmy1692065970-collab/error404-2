@@ -48,3 +48,11 @@ export function reopenTicket(id) {
 export function withdrawTicket(id) {
   return api('tickets/' + encodeURIComponent(id) + '/withdraw', {})
 }
+
+export const addNote = (id, body) => api('tickets/' + encodeURIComponent(id) + '/notes', { body })
+export const prioritize = (id, priority) => api('tickets/' + encodeURIComponent(id) + '/priority', { priority })
+export const routeTicket = (id, department, reason) => api('tickets/' + encodeURIComponent(id) + '/transfer', { department, reason })
+export const rateTicket = (id, stars) => api('tickets/' + encodeURIComponent(id) + '/rating', { stars })
+export const transferConsent = (id, allowed) => api('tickets/' + encodeURIComponent(id) + '/transfer-consent', { allowed })
+
+export const assistTicket = (id, draft = '') => api('tickets/' + encodeURIComponent(id) + '/assist', { draft }, { timeout: 60000 })
