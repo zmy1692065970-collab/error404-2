@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { admin, categories } from './module.js'
 
 const props = defineProps({ identity: Object })
@@ -236,6 +236,7 @@ function canApprove(item) { return item.status === '待审核' && !isMine(item) 
 function canEdit(item) { return item.status === '草稿' || item.status === '已下架' }
 const canOffline = (item) => item.status === '已发布'
 const canValidity = (item) => item.status !== '待审核'
+onMounted(() => run(load))
 </script>
 
 <template>
