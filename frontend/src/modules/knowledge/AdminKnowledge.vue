@@ -17,6 +17,10 @@ const notice = ref('')
 const showForm = ref(false)
 const form = ref(blank())
 const formError = ref('')
+const MAX_BODY = 20000
+const importing = ref(false)
+const importError = ref('')
+const importNotice = ref('')
 const rejectFor = ref(null)
 const rejectReason = ref('')
 
@@ -67,6 +71,8 @@ function changeFilter(value) {
 function startCreate() {
   form.value = blank()
   formError.value = ''
+  importError.value = ''
+  importNotice.value = ''
   showForm.value = true
 }
 function startEdit(item) {
@@ -76,7 +82,31 @@ function startEdit(item) {
     validFrom: item.validFrom || today(), validTo: item.validTo || ''
   }
   formError.value = ''
+  importError.value = ''
+  importNotice.value = ''
   showForm.value = true
+}
+async function importFile(event) {
+  const file = event.target.files && event.target.files[0]
+  event.target.value = ''
+  if (!file) return
+  importError.value = ''
+  importNotice.value = ''
+  if (file.size > 2 * 1024 * 1024) {
+    importError.value = '文件不能超过 2MB。'
+    return
+  }
+  importing.value = true
+  try {
+    const result = await admin.importFile(file)
+    if (result.title) form.value.title = result.title
+    form.value.body = result.body || ''
+    importNotice.value = `已从「${result.filename}」导入约 ${result.charCount} 字，可继续修改后保存。`
+  } catch (e) {
+    importError.value = e.message || '文件导入失败，请稍后重试。'
+  } finally {
+    importing.value = false
+  }
 }
 async function save() {
   formError.value = ''
@@ -239,12 +269,20 @@ const canOffline = (item) => item.status === '已发布'
       <form class="sheet" @submit.prevent="save">
         <h2>{{ form.versionId ? '编辑草稿' : '新建知识条目' }}</h2>
         <p class="sheet-hint">正文会切片进向量库；学生端问答只在规则未命中时才用它兜底。</p>
+        <div class="import-box">
+          <label for="k-file">从 Word / Markdown 导入</label>
+          <input id="k-file" type="file" accept=".doc,.docx,.md,.markdown" :disabled="busy || importing" @change="importFile">
+          <p class="import-hint">支持 .docx、.doc 与 .md；导入后自动填入标题和正文，可继续修改。文件不超过 2MB。</p>
+          <p v-if="importing" class="okmsg">正在解析文档…</p>
+          <p v-if="importNotice" class="okmsg" role="status">{{ importNotice }}</p>
+          <p v-if="importError" class="alert" role="alert">{{ importError }}</p>
+        </div>
         <label for="k-title">标题</label>
         <input id="k-title" v-model="form.title" required minlength="2" maxlength="120" placeholder="例如：校园快递点取件指引">
         <label for="k-cat">分类</label>
         <select id="k-cat" v-model="form.category"><option v-for="c in categories" :key="c">{{ c }}</option></select>
-        <label for="k-body">正文</label>
-        <textarea id="k-body" v-model="form.body" required minlength="5" maxlength="4000" rows="5" placeholder="写清办理入口、步骤和注意事项，供检索直接引用"></textarea>
+        <label for="k-body">正文<span class="count" :class="{ over: form.body.length > MAX_BODY }">{{ form.body.length }} / {{ MAX_BODY }}</span></label>
+        <textarea id="k-body" v-model="form.body" required minlength="5" maxlength="20000" rows="5" placeholder="写清办理入口、步骤和注意事项，供检索直接引用"></textarea>
         <div class="pair">
           <div><label for="k-scope">适用范围</label><input id="k-scope" v-model="form.applicability" maxlength="120" placeholder="各校区学生"></div>
           <div><label for="k-source">来源</label><input id="k-source" v-model="form.sourceTitle" maxlength="120" placeholder="校园事务服务台"></div>
@@ -256,7 +294,7 @@ const canOffline = (item) => item.status === '已发布'
         <p v-if="formError" class="alert" role="alert">{{ formError }}</p>
         <div class="sheet-actions">
           <button type="button" class="ghost" :disabled="busy" @click="showForm = false">取消</button>
-          <button class="primary" :disabled="busy || !form.title.trim() || !form.body.trim()">{{ busy ? '保存中…' : '保存草稿' }}</button>
+          <button class="primary" :disabled="busy || importing || !form.title.trim() || !form.body.trim()">{{ busy ? '保存中…' : '保存草稿' }}</button>
         </div>
       </form>
     </div>
@@ -318,6 +356,14 @@ const canOffline = (item) => item.status === '已发布'
 .sheet.narrow { width:min(100%,460px) }
 .sheet h2 { font:700 1.5rem/1.3 var(--serif); color:#16233f }
 .sheet-hint { color:var(--muted); font-size:.84rem; margin:6px 0 4px }
+.import-box { margin-top:14px; padding:12px 14px; border:1px dashed #cfdaeb; border-radius:10px; background:#f7faff }
+.import-box label { margin-top:0 }
+.import-box input[type=file] { padding:6px 8px; font-size:.84rem; background:#fff }
+.import-hint { margin:8px 0 0; color:var(--muted); font-size:.78rem; line-height:1.5 }
+.okmsg { margin:8px 0 0; color:#1c6b4b; font-size:.84rem }
+.import-box .alert { margin:8px 0 0 }
+.count { float:right; font-weight:500; color:#7c8aa6; font-size:.78rem }
+.count.over { color:#b42318 }
 .sheet label { display:block; font-size:.86rem; font-weight:600; margin:14px 0 5px; color:#33446a }
 .sheet input, .sheet select, .sheet textarea { width:100%; border:1px solid #cfdaeb; border-radius:8px; background:#fbfcff; color:var(--ink); padding:9px 11px; font-size:.92rem }
 .sheet input:focus, .sheet select:focus, .sheet textarea:focus { outline:none; border-color:#6b95fb; background:#fff; box-shadow:0 0 0 3px #3b6ef524 }

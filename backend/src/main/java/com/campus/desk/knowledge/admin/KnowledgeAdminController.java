@@ -8,10 +8,13 @@ import com.campus.desk.platform.AuditService;
 import com.campus.desk.platform.PlatformIdentity;
 import com.campus.desk.platform.PlatformSession;
 import jakarta.servlet.http.HttpSession;
+import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
@@ -26,6 +29,9 @@ import org.springframework.web.server.ResponseStatusException;
 class KnowledgeAdminController {
 
     record RejectForm(String reason) {}
+
+    /** 导入文件大小上限，与前端校验和 multipart 配置保持一致。 */
+    private static final long MAX_IMPORT_BYTES = 2L * 1024 * 1024;
 
     private final KnowledgeAdminService service;
     private final AuditService audit;
@@ -50,6 +56,32 @@ class KnowledgeAdminController {
     @GetMapping("/meta")
     Map<String, Object> meta() {
         return Map.of("categories", List.of("校园卡", "教务", "后勤", "学生事务", "其他"));
+    }
+
+    /** 导入 Word（.docx/.doc）或 Markdown 文件，返回可编辑的标题和正文草稿；不直接落库。 */
+    @PostMapping(value = "/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    Map<String, Object> importDocument(@RequestParam("file") MultipartFile file, HttpSession session) {
+        actor(session);
+        if (file == null || file.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择要导入的文件");
+        }
+        if (file.getSize() > MAX_IMPORT_BYTES) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "文件不能超过 2MB");
+        }
+        String filename = file.getOriginalFilename() == null ? "" : file.getOriginalFilename();
+        KnowledgeDocumentParser.ParsedDocument parsed;
+        try {
+            parsed = KnowledgeDocumentParser.parse(filename, file.getBytes());
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
+        } catch (IOException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "读取文件失败，请重试");
+        }
+        return Map.of(
+            "filename", filename,
+            "title", parsed.title(),
+            "body", parsed.body(),
+            "charCount", parsed.body().length());
     }
 
     @PostMapping

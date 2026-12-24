@@ -24,7 +24,8 @@ class Settings:
     chunk_max: int = _int("RAG_CHUNK_MAX", 500)
     chunk_overlap: int = _int("RAG_CHUNK_OVERLAP", 50)
     embed_dim: int = _int("RAG_EMBED_DIM", 1024)
-    max_body_chars: int = _int("RAG_MAX_BODY", 20000)
+    # 单篇资料入库的正文截断上限：学校规章整篇入库时远超 2 万字，缺省放宽到 200 万字。
+    max_body_chars: int = _int("RAG_MAX_BODY", 2000000)
 
 
 SETTINGS = Settings()

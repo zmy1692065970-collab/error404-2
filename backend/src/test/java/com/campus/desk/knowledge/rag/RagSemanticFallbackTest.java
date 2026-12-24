@@ -113,4 +113,62 @@ class RagSemanticFallbackTest {
         assertEquals("生成的回答[1]", answer.answer());
         assertEquals(java.util.List.of("生成的回答[1]"), tokens);
     }
+
+    private static RagGateway gatewayReplying(String reply, List<Integer> cited, RagGateway.Hit[] hits) {
+        return new RagGateway() {
+            @Override public boolean enabled() { return true; }
+            @Override public boolean healthy() { return true; }
+            @Override public List<Hit> search(String query) { return List.of(hits); }
+            @Override public Answer answer(String question, List<Context> contexts) {
+                return new Answer(reply, cited, "rag", 120);
+            }
+            @Override public IngestResult ingest(KnowledgeVersion version) { return new IngestResult(1, false); }
+            @Override public void delete(String versionId) { }
+        };
+    }
+
+    @Test void evidenceUsesFirstCitedDocumentWhenTopHitIsNotCited() {
+        var hits = new RagGateway.Hit[] {
+            new RagGateway.Hit("v-graduate", 0, "研究生请假管理办法", "研究生请假规定。", 0.74),
+            new RagGateway.Hit("v-bachelor", 0, "本科学生请假与考勤管理规定", "本科生请假规定。", 0.73)
+        };
+        var fallback = new RagSemanticFallback(gatewayReplying("本科学生请假应提前申请[2]", List.of(2), hits), db());
+        var evidence = fallback.answer("本科生请假审批流程是什么").orElseThrow();
+        assertEquals("知识库 · 本科学生请假与考勤管理规定", evidence.title());
+        assertEquals("本科学生请假应提前申请[2]", evidence.body());
+    }
+
+    @Test void uncitedAnswerFallsBackToTopHit() {
+        var hits = new RagGateway.Hit[] {
+            new RagGateway.Hit("v-a", 0, "文档A", "内容A。", 0.7),
+            new RagGateway.Hit("v-b", 0, "文档B", "内容B。", 0.6)
+        };
+        var fallback = new RagSemanticFallback(gatewayReplying("回答没有引用标记", List.of(), hits), db());
+        assertEquals("知识库 · 文档A", fallback.answer("问题").orElseThrow().title());
+    }
+
+    @Test void insufficientModelAnswerMeansNoEvidence() {
+        var hits = new RagGateway.Hit[] {new RagGateway.Hit("v-x", 0, "无关文档", "无关内容。", 0.6)};
+        var fallback = new RagSemanticFallback(gatewayReplying("现有资料不足以回答这个问题。", List.of(), hits), db());
+        assertTrue(fallback.answer("在读证明怎么申请").isEmpty());
+    }
+
+    @Test void streamingInsufficientAnswerStillMeansNoEvidence() {
+        RagGateway streaming = new RagGateway() {
+            @Override public boolean enabled() { return true; }
+            @Override public boolean healthy() { return true; }
+            @Override public List<Hit> search(String query) {
+                return List.of(new RagGateway.Hit("v-x", 0, "无关文档", "无关内容。", 0.6));
+            }
+            @Override public Answer answer(String question, List<Context> contexts) { throw new AssertionError("应走流式"); }
+            @Override public Answer answerStream(String question, List<Context> contexts,
+                                                 java.util.function.Consumer<String> onToken) {
+                onToken.accept("现有资料不足以回答这个问题。");
+                return new Answer("现有资料不足以回答这个问题。", List.of(), "rag", 90);
+            }
+            @Override public IngestResult ingest(KnowledgeVersion version) { return new IngestResult(1, false); }
+            @Override public void delete(String versionId) { }
+        };
+        assertTrue(new RagSemanticFallback(streaming, db()).answer("缓考怎么申请", token -> { }).isEmpty());
+    }
 }

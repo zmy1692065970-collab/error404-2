@@ -7,7 +7,7 @@
 覆盖范围：
   1. 服务健康（后端 / 前端 / RAG 可选）
   2. 未登录拦截（401/403）
-  3. 学生注册登录、规则问答、历史记录、回答反馈
+  3. 学生注册登录、问答（有已发布资料时 ANSWERED，无资料时稳定 NO_EVIDENCE）、历史记录、回答反馈
   4. 流式问答 SSE（token + done 事件）
   5. 知识运营：新建草稿 → 提交 → 自审被拒(403) → 作者撤回（仅一个知识维护演示账号，跨人审核由后端测试覆盖）
   6. 人工咨询闭环：幂等提交 → 受理/回复 → 学生补充/确认 → 重新开启/撤销 → 终态写入拦截
@@ -146,17 +146,25 @@ def login_staff(username):
 
 def test_student_chat(suffix):
     student, _ = register_student(suffix, 'chat')
-    # 确定性规则题（CARD_LOSS）：不依赖本地大模型，CI 无模型时也能稳定答案
+    # 内置示例知识已移除：知识运营台没有已发布资料（或 RAG 未启动）时，规则题应稳定返回 NO_EVIDENCE 而不编造；
+    # 只有检索到有效资料时才返回 ANSWERED。
     rule_question = '校园卡丢了怎么办？'
     status, body, _ = student.post('/api/v1/questions', {'text': rule_question})
-    ok = status == 200 and isinstance(body, dict) and body.get('kind') == 'ANSWERED' and body.get('answer') and body.get('source')
+    ok = (status == 200 and isinstance(body, dict) and body.get('kind') in ('ANSWERED', 'NO_EVIDENCE')
+          and body.get('answer'))
     check('chat.rule_question_answered', ok, f'{status} {body}')
-    answered = body if ok else {}
+    answered = body if ok and body.get('kind') == 'ANSWERED' else {}
     status, hist, _ = student.get('/api/v1/questions')
-    check('chat.history_contains_answer', status == 200 and any(q.get('id') == answered.get('id') for q in hist), status)
+    check('chat.history_contains_answer', status == 200 and any(q.get('id') == (body or {}).get('id') for q in hist), status)
     if answered.get('id'):
         status, _, _ = student.post(f'/api/v1/questions/{answered["id"]}/feedback', {'value': 'HELPFUL'})
         check('chat.feedback_accepted', status == 204, status)
+    else:
+        print('SKIP  chat.feedback_accepted (无已命中资料的 ANSWERED 记录)')
+    status, detail_body, _ = student.post('/api/v1/questions', {'text': '补校园卡具体收费多少？'})
+    check('chat.detail_guard_no_evidence',
+          status == 200 and isinstance(detail_body, dict) and detail_body.get('kind') == 'NO_EVIDENCE',
+          f'{status} {detail_body}')
     status, _, _ = student.post('/api/v1/questions', {'text': ''})
     check('chat.empty_text_rejected', status == 400, status)
 
@@ -171,7 +179,7 @@ def test_student_chat(suffix):
           status == 200 and 'text/event-stream' in headers.get('Content-Type', '') and tokens and done is not None,
           f'{status} ct={headers.get("Content-Type")} events={[e.get("type") for e in events]}')
     check('chat.stream_answer_matches_tokens',
-          done is not None and answer.get('kind') == 'ANSWERED' and streamed == answer.get('answer'),
+          done is not None and answer.get('kind') in ('ANSWERED', 'NO_EVIDENCE') and streamed == answer.get('answer'),
           f'streamed={streamed!r} answer={answer.get("answer")!r}')
     status, hist, _ = student.get('/api/v1/questions')
     check('chat.stream_persisted', status == 200 and any(q.get('id') == answer.get('id') for q in hist), status)

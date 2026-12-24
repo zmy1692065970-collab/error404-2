@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
@@ -39,6 +40,12 @@ class PlatformErrorAdvice {
     ResponseEntity<Map<String, Object>> handleIntegrity(DataIntegrityViolationException exception) {
         log.warn("数据库完整性冲突 requestId={}", requestId());
         return error(HttpStatus.CONFLICT.value(), "数据已被其他请求修改或存在重复记录，请刷新后重试");
+    }
+
+    /** 上传超过 multipart 上限：按 413 返回可读提示，避免暴露容器默认错误页。 */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    ResponseEntity<Map<String, Object>> handleUploadTooLarge(MaxUploadSizeExceededException exception) {
+        return error(HttpStatus.PAYLOAD_TOO_LARGE.value(), "上传文件过大，请控制在 2MB 以内");
     }
 
     private ResponseEntity<Map<String, Object>> error(int status, String message) {
@@ -74,6 +81,7 @@ class PlatformErrorAdvice {
             case 404 -> "请求的资源不存在";
             case 409 -> "状态或并发冲突，请刷新后重试";
             case 422 -> "请求字段不合法";
+            case 413 -> "上传内容超过大小限制";
             case 503 -> "依赖服务暂不可用，请稍后重试";
             default -> "请求失败，请稍后重试";
         };

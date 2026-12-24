@@ -20,3 +20,6 @@ rag/.pytest_cache/
 
 # 本地临时资料、e2e 输出与日志
 .local/
+
+# 学校参考文档原件（体积大，只保留在本地，不随仓库提交）
+docs/reference/

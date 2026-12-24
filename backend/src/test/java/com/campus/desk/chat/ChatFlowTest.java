@@ -9,12 +9,15 @@ import org.springframework.test.web.servlet.MockMvc;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.Map;
+import com.campus.desk.DemoGuideFixtures;
+import org.springframework.context.annotation.Import;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest
 @AutoConfigureMockMvc
+@Import(DemoGuideFixtures.class)
 class ChatFlowTest {
     @Autowired MockMvc api;
     @Autowired ObjectMapper json;

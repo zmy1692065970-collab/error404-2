@@ -72,13 +72,20 @@
 3. 对有依据的回答选择“有帮助”“信息不全”或“内容有误”。同一学生对同一回答保留最后一次选择。
 4. 输入“补校园卡具体收费多少？”或“帮我查一下我的余额”，检查相应提示。点“转人工咨询”后可编辑摘要、选择部门并确认共享。只有提交表单才会创建咨询单。
 
-C 侧对接点为 knowledge/PublishedGuides.java。B 传入事务标识和答复时刻，C 提供该时刻已审核发布且学生可见的有效资料，含标题、版本、适用范围及正文。目前实现采用本地发布样例，支持 CARD_LOSS、CARD_DESK、ENROLLMENT、REPAIR、STUDENT_ID 五类事务。B 在选定范围内生成答复并保存引用快照。不同适用资料同时命中或读取失败会给出人工咨询入口。
+C 侧对接点为 knowledge/PublishedGuides.java 与 knowledge/SemanticFallback.java。B 传入事务标识和答复时刻，C 提供该时刻已审核发布且学生可见的有效资料，含标题、版本、适用范围及正文。规则主题支持 CARD_LOSS、CARD_DESK、ENROLLMENT、REPAIR、STUDENT_ID 五类事务；旧的内置示例条目已移除，知识条目由知识运营台维护（或从 Word / Markdown 导入），规则未命中或主题下没有已发布资料时走 RAG 语义兜底（需 RAG 侧车与本地 Ollama 模型）。B 在选定范围内生成答复并保存引用快照。不同适用资料同时命中或读取失败会给出人工咨询入口。
 
 POST /api/v1/questions 接收 text，可选 replyTo 指向本人需要澄清或更正的问答记录。响应保留 text、answer、source，并提供 id、kind、evidence、answeredAt、contextQuestion、feedback、feedbackDetail。GET /api/v1/questions 按时间从新到旧返回本人的回答快照。POST /api/v1/questions/{id}/feedback 接收 value（HELPFUL、INCOMPLETE、INCORRECT）以及可选的 detail（学生填写的具体补充说明），成功返回 204。
 
 ## 接口与验证
 
 学生端通过 /api/v1/auth/register 和 /api/v1/auth/login 注册或登录，通过 /api/v1/auth/me 恢复会话，使用 /api/v1/auth/logout 退出。/api/v1/questions 与 /api/v1/tickets 均支持 POST 提交和 GET 查询本人账号的记录。人工咨询提交前需选择部门并确认共享；人工客服通过 `GET /api/v1/tickets/staff` 查看自己授权部门内的咨询单。课程演示包含四类校园事务的示例指南及常见问法，其他问题可转人工。人工咨询的幂等提交、受理/回复、学生追问/确认关闭、重新开启与撤销已经实现，知识审核发布与流式问答也已接入；学校统一身份认证与正式校方资料仍需接入。环境检查接口为 `GET /api/v1/health`。数据库查询成功时返回 HTTP 200 和 `{"database":"UP"}`，查询失败时返回 HTTP 503 和 `{"database":"DOWN"}`。
+
+### 知识条目导入（Word / Markdown）
+
+- 知识运营台「新建条目 / 编辑」弹窗支持「从 Word / Markdown 导入」：`.docx`、`.doc`（旧版 Word 经 Apache POI HWPF 解析）与 `.md`，文件不超过 2MB；导入后自动填入标题和正文（`.md` 取首个标题，其余取文件名），正文上限 20000 字，可继续修改后保存草稿、提交审核。
+- 后端接口 `POST /api/v1/admin/knowledge/import`（multipart 字段 `file`，需知识维护工作人员会话）返回 `{title, body, charCount}`，失败返回 400（不支持的类型/解析失败）/ 413（超过 2MB）/ 422。
+- `docs/reference/` 下的学校参考文档体积较大，只保留在本地（已加入 `.gitignore`）。本地入库流程：先运行 `scripts/extract_reference.ps1`（Word COM）把 `.doc/.docx` 提取到 `.local/reference-text.jsonl`，再运行 `rag\.venv\Scripts\python.exe scripts\ingest_reference.py --purge`（需 RAG 侧车 8011 在线）。脚本以文件路径哈希生成 `ref-*` 版本号写入向量库（分类「学校规章」），内容指纹幂等、可重复执行；Word 打不开的 5 篇已通过后端导入接口提取后合并进 jsonl。
+- 入库后可运行 `rag\.venv\Scripts\python.exe -X utf8 scripts\recall_reference.py` 评估召回：35 条有金标准答案的学校事务问题 + 7 条语料未收录问题（检测生产阈值 0.55 下的误召回），输出 Hit@1、Recall@3/5/8、MRR@8 与逐题明细，`--json` 可导出 JSON。实测 1213 篇语料：Hit@1 82.9%、Recall@8 100%、MRR@8 0.887。
 
 ### 流式问答（D）
 
@@ -105,7 +112,7 @@ POST /api/v1/questions 接收 text，可选 replyTo 指向本人需要澄清或�
 - `.\dev.ps1 e2e`（或 `.\scripts\e2e.ps1 [-SkipRag] [-KeepServices]`）：自动拉起未运行的后端(18081)/前端(5174)/RAG(8011，可选)，运行 `scripts/e2e_smoke.py`，结束后停止本次启动的进程；
 - 直接运行冒烟脚本：`python scripts/e2e_smoke.py`（仅标准库；`API_BASE / RAG_BASE / WEB_BASE` 可覆盖地址，`SKIP_RAG=1` 跳过 RAG 检查；RAG 未启动时自动跳过）。
 
-`scripts/e2e_smoke.py` 覆盖：服务健康、未登录拦截、学生注册/登录、确定性规则问答（“校园卡丢了怎么办？”）、历史与反馈、流式 SSE token/done 一致性、知识运营闭环（建草稿→提交→自审 403→撤回）、咨询单闭环（幂等提交与冲突→部门越权→受理→回复→学生补充→等待回复门禁→客服再次回复→确认关闭→重开→撤销→撤销后写入拦截）与入参校验。当前后端 58 个 JUnit 用例通过，前端构建成功；本机实测冒烟 42/42 通过（RAG 未启动，语义相关项未纳入此轮）。
+`scripts/e2e_smoke.py` 覆盖：服务健康、未登录拦截、学生注册/登录、确定性规则问答（“校园卡丢了怎么办？”）、历史与反馈、流式 SSE token/done 一致性、知识运营闭环（建草稿→提交→自审 403→撤回）、咨询单闭环（幂等提交与冲突→部门越权→受理→回复→学生补充→等待回复门禁→客服再次回复→确认关闭→重开→撤销→撤销后写入拦截）与入参校验。当前后端 66 个 JUnit 用例通过，前端构建成功；本机实测冒烟 42/42 通过（RAG 未启动，语义相关项未纳入此轮）。
 
 GitHub Actions 工作流 `.github/workflows/ci.yml` 在每次 push/PR 时执行：后端测试、前端构建、RAG 测试，以及真实前后端 + `SKIP_RAG=1` 的端到端冒烟（不依赖 Docker/Ollama）。
 

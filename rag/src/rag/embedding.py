@@ -16,11 +16,19 @@ def embeddings() -> OllamaEmbeddings:
     return OllamaEmbeddings(model=SETTINGS.embed_model, base_url=SETTINGS.ollama_url)
 
 
+EMBED_BATCH = 16
+
+
 def embed_documents(texts: list[str]) -> list[list[float]]:
+    """分批嵌入：整篇大文档一次塞给 Ollama 会撑爆 runner（/tokenize 连接被拒），按 16 条一批。"""
     if not texts:
         return []
+    model = embeddings()
+    vectors: list[list[float]] = []
     try:
-        return embeddings().embed_documents(texts)
+        for start in range(0, len(texts), EMBED_BATCH):
+            vectors.extend(model.embed_documents(texts[start : start + EMBED_BATCH]))
+        return vectors
     except Exception as exc:  # noqa: BLE001 - 统一转成不可用
         raise RagUnavailable(f"嵌入失败: {exc}") from exc
 

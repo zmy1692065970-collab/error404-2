@@ -33,6 +33,8 @@ public class KnowledgeAdminService {
     public static final String PENDING = "待审核";
     public static final String PUBLISHED = "已发布";
     public static final String OFFLINE = "已下架";
+    /** 单条正文上限：对齐 RAG 侧车默认的 RAG_MAX_BODY，导入整篇规章时不会在检索入库阶段被截断。 */
+    public static final int MAX_BODY_CHARS = 20000;
 
     private static final List<String> CATEGORIES = List.of("校园卡", "教务", "后勤", "学生事务", "其他");
     private static final String ROW_SQL = """
@@ -361,8 +363,8 @@ public class KnowledgeAdminService {
         if (category == null || !CATEGORIES.contains(category)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "分类不合法：" + category);
         }
-        if (body == null || body.length() < 5 || body.length() > 4000) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "正文需为 5~4000 个字符");
+        if (body == null || body.length() < 5 || body.length() > MAX_BODY_CHARS) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "正文需为 5~" + MAX_BODY_CHARS + " 个字符");
         }
         LocalDate from = form.validFrom() == null ? LocalDate.now() : form.validFrom();
         if (form.validTo() != null && form.validTo().isBefore(from)) {

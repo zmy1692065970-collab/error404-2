@@ -13,9 +13,11 @@ export const categories = ['校园卡', '教务', '后勤', '学生事务', '其
  * 知识运营接口（成员 C）。身份来自成员 A 的统一登录会话（cookie），
  * 不再使用 X-Admin-User / X-Admin-Role 模拟请求头。
  */
-async function adminApi(path, { method = 'GET', body } = {}) {
-  const options = { method, cache: 'no-store', signal: AbortSignal.timeout(15000) }
-  if (body !== undefined) {
+async function adminApi(path, { method = 'GET', body, form, timeout = 15000 } = {}) {
+  const options = { method, cache: 'no-store', signal: AbortSignal.timeout(timeout) }
+  if (form !== undefined) {
+    options.body = form
+  } else if (body !== undefined) {
     options.headers = { 'Content-Type': 'application/json' }
     options.body = JSON.stringify(body)
   }
@@ -54,5 +56,11 @@ export const admin = {
   reject: (id, reason) => adminApi('/' + id + '/reject', { method: 'POST', body: { reason } }),
   offline: (id) => adminApi('/' + id + '/offline', { method: 'POST' }),
   reviews: () => adminApi('/reviews'),
-  expire: () => adminApi('/expire', { method: 'POST' })
+  expire: () => adminApi('/expire', { method: 'POST' }),
+  /** 导入 Word / Markdown：返回 { filename, title, body, charCount }，不直接落库 */
+  importFile: (file) => {
+    const form = new FormData()
+    form.append('file', file)
+    return adminApi('/import', { method: 'POST', form, timeout: 30000 })
+  }
 }

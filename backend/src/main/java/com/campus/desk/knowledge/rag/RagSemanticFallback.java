@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -16,6 +17,8 @@ import org.springframework.stereotype.Component;
 public class RagSemanticFallback implements SemanticFallback {
     private static final Logger log = LoggerFactory.getLogger(RagSemanticFallback.class);
     private static final int EXCERPT_LIMIT = 200;
+    /** 模型按提示词拒绝回答时的固定口径；命中则视为无证据，避免把"资料不足"包装成 ANSWERED。 */
+    private static final Pattern INSUFFICIENT = Pattern.compile("不足以回答|无法回答|资料不足|未找到相关|没有找到相关|无法确定");
 
     private final RagGateway gateway;
     private final JdbcTemplate db;
@@ -60,8 +63,15 @@ public class RagSemanticFallback implements SemanticFallback {
             }
         };
         String text;
+        RagGateway.Hit evidenceHit = top;
         try {
-            text = gateway.answerStream(question, contexts, tokens).answer();
+            RagGateway.Answer reply = gateway.answerStream(question, contexts, tokens);
+            text = reply.answer();
+            if (text != null && INSUFFICIENT.matcher(text.replaceAll("\\s+", "")).find()) {
+                log.info("模型判定现有资料不足，按无证据处理");
+                return Optional.empty();
+            }
+            evidenceHit = citedHit(hits, reply.cited());
         } catch (RagUnavailableException e) {
             if (emitted.get()) {
                 // 已经流出一部分内容后失败：不再拼接检索原文，交给上层按无证据处理
@@ -76,7 +86,19 @@ public class RagSemanticFallback implements SemanticFallback {
         if (text == null || text.isBlank()) {
             return Optional.empty();
         }
-        return Optional.of(toEvidence(top, text));
+        return Optional.of(toEvidence(evidenceHit, text));
+    }
+
+    /** 回答实际引用的资料优先作为展示来源：多个命中一起喂给模型时，Top1 常常不是它用到的那篇。 */
+    private static RagGateway.Hit citedHit(List<RagGateway.Hit> hits, List<Integer> cited) {
+        if (cited != null) {
+            for (Integer number : cited) {
+                if (number != null && number >= 1 && number <= hits.size()) {
+                    return hits.get(number - 1);
+                }
+            }
+        }
+        return hits.get(0);
     }
 
     private Evidence toEvidence(RagGateway.Hit top, String text) {
