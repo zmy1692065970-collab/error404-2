@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 const props = defineProps({ item: { type: Object, required: true }, busy: Boolean, historical: Boolean })
 const emit = defineEmits(['choose', 'transfer', 'vote', 'detail'])
-const resultNames = { ANSWERED: '已回答', CLARIFY: '需要补充', NO_EVIDENCE: '资料不足', OUT_OF_SCOPE: '超出服务范围', CONFLICT: '资料存在分歧', UNAVAILABLE: '知识服务暂不可用' }
+const resultNames = { ANSWERED: '已回答', CLARIFY: '需要补充', RELATED: '相关资料', NO_EVIDENCE: '资料不足', OUT_OF_SCOPE: '超出服务范围', CONFLICT: '资料存在分歧', UNAVAILABLE: '知识服务暂不可用' }
 const votes = { HELPFUL: '有帮助', INCOMPLETE: '信息不全', INCORRECT: '内容有误' }
 const transferText = computed(() => props.item.contextQuestion && props.item.text !== props.item.contextQuestion
   ? props.item.contextQuestion + '（' + props.item.text + '）' : props.item.text)
@@ -87,7 +87,12 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
       </dl>
     </section>
 
-    <div v-if="item.contextQuestion" class="answer-choices">
+    <div v-if="item.choices && item.choices.length" class="answer-choices">
+      <span>请确认身份</span>
+      <button v-for="choice in item.choices" :key="choice" type="button" :disabled="busy" @click="$emit('choose', choice, item.id)">{{ choice }}</button>
+    </div>
+
+    <div v-else-if="item.contextQuestion" class="answer-choices">
       <span>{{ item.kind === 'CLARIFY' ? '选择校区' : '更正校区' }}</span>
       <button v-for="campus in ['东校区', '西校区']" :key="campus" type="button" :class="{ selected: campus === item.evidence?.scope }" :disabled="busy || campus === item.evidence?.scope" @click="$emit('choose', campus, item.id)">{{ campus }}</button>
     </div>
@@ -114,7 +119,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
 
     <div v-else-if="!item.streaming" class="transfer-box">
       <span class="transfer-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13v-1a8 8 0 0 1 16 0v1"/><rect x="3" y="12" width="4" height="7" rx="1.6"/><rect x="17" y="12" width="4" height="7" rx="1.6"/><path d="M19 19c0 1.4-1.4 2.4-4 2.4"/></svg></span>
-      <div class="transfer-copy"><strong>{{ item.kind === 'CLARIFY' ? '补充校区后，仍没有合适的指引？' : '需要更具体的帮助？' }}</strong><p>可以把问题交给人工客服，确认共享后由对应部门继续跟进。</p></div>
+      <div class="transfer-copy"><strong>{{ item.kind === 'CLARIFY' ? '补充信息后，仍没有合适的指引？' : '需要更具体的帮助？' }}</strong><p>可以把问题交给人工客服，确认共享后由对应部门继续跟进。</p></div>
       <button type="button" class="transfer-btn" :disabled="busy" @click="$emit('transfer', transferText)">转人工咨询<span aria-hidden="true">→</span></button>
     </div>
   </article>

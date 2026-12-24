@@ -3,15 +3,23 @@ package com.campus.desk.chat;
 import com.campus.desk.knowledge.PublishedGuides;
 import com.campus.desk.knowledge.PublishedGuides.Evidence;
 import com.campus.desk.knowledge.SemanticFallback;
+import com.campus.desk.knowledge.rag.QueryRewriter;
 import java.time.Instant;
 import java.util.List;
-import java.util.Optional;
 import java.util.function.Consumer;
 import org.springframework.stereotype.Service;
 
 @Service
 class ChatResolver {
-    record Result(String kind, String answer, Evidence evidence, String contextQuestion) {}
+    record Result(String kind, String answer, Evidence evidence, String contextQuestion, List<String> choices) {
+        Result(String kind, String answer, Evidence evidence, String contextQuestion) {
+            this(kind, answer, evidence, contextQuestion, List.of());
+        }
+
+        Result {
+            choices = choices == null ? List.of() : List.copyOf(choices);
+        }
+    }
     private final PublishedGuides guides;
     private final SemanticFallback fallback;
 
@@ -40,8 +48,15 @@ class ChatResolver {
             campus = q.contains("东校区") ? "东校区" : "西校区";
             q = q.replace(campus, "");
         }
+        // 身份澄清按钮的回复（如"我是本科生"）：把上一轮的原问题接回来再检索
+        String question = text;
+        if (campus == null && previousQuestion != null && !previousQuestion.isBlank()
+                && normalize(question).length() <= 12 && QueryRewriter.identityOf(question) != null) {
+            question = previousQuestion + " " + question;
+            q = normalize(question);
+        }
         String topic = topic(q);
-        if (topic == null) return withFallback(text, tokens);
+        if (topic == null) return withFallback(question, tokens);
         boolean needsCampus = topic.equals("CARD_DESK");
         String context = needsCampus ? (previousQuestion != null && (text.equals("东校区") || text.equals("西校区")) ? previousQuestion : text) : null;
         List<Evidence> available;
@@ -50,7 +65,7 @@ class ChatResolver {
         } catch (RuntimeException unavailable) {
             return send(message("UNAVAILABLE", "知识服务暂时无法读取资料。请稍后重试，或转人工咨询。"), tokens);
         }
-        if (available.isEmpty()) return withFallback(text, tokens);
+        if (available.isEmpty()) return withFallback(question, tokens);
         if (needsCampus && campus == null) {
             return send(new Result("CLARIFY", "两个演示校区的补办地点不同。请选择你需要咨询的校区。", null, context), tokens);
         }
@@ -83,11 +98,13 @@ class ChatResolver {
         // 收费、时限、电话、个人结果这类细节必须来自权威渠道，示例知识库不含这些事实，
         // 交给模型容易编造，因此语义兜底只接"怎么办/怎么办理"一类的流程问题。
         if (asksForDetails(normalize(text))) return send(noEvidence(), tokens);
-        Optional<Evidence> evidence = fallback.answer(text, tokens);
-        if (evidence.isPresent()) {
-            return new Result("ANSWERED", evidence.get().body(), evidence.get(), null);
-        }
-        return send(noEvidence(), tokens);
+        SemanticFallback.Outcome outcome = fallback.answer(text, tokens);
+        return switch (outcome.kind()) {
+            case ANSWERED -> new Result("ANSWERED", outcome.evidence().body(), outcome.evidence(), null);
+            case CLARIFY -> new Result("CLARIFY", outcome.message(), null, text, outcome.choices());
+            case RELATED -> new Result("RELATED", outcome.message(), null, null);
+            case NONE -> send(noEvidence(), tokens);
+        };
     }
 
     private static Result send(Result result, Consumer<String> tokens) {

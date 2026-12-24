@@ -4,9 +4,10 @@ CREATE TABLE IF NOT EXISTS student_question (
     answer VARCHAR(1000) NOT NULL, citation VARCHAR(200),
     kind VARCHAR(24) NOT NULL, source_title VARCHAR(200), source_version VARCHAR(64),
     source_scope VARCHAR(120), answered_at TIMESTAMP NOT NULL, context_question VARCHAR(500),
-    feedback VARCHAR(24), feedback_detail VARCHAR(500)
+    feedback VARCHAR(24), feedback_detail VARCHAR(500), choices VARCHAR(200)
 );
 ALTER TABLE student_question ADD COLUMN IF NOT EXISTS feedback_detail VARCHAR(500);
+ALTER TABLE student_question ADD COLUMN IF NOT EXISTS choices VARCHAR(200);
 
 CREATE TABLE IF NOT EXISTS student_ticket (
     id VARCHAR(36) PRIMARY KEY, student VARCHAR(36) NOT NULL,

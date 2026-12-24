@@ -1,23 +1,34 @@
 package com.campus.desk.knowledge.rag;
 
-import com.campus.desk.knowledge.PublishedGuides.Evidence;
 import com.campus.desk.knowledge.SemanticFallback;
+import com.campus.desk.knowledge.PublishedGuides.Evidence;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Optional;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
-/** 语义兜底实现：检索 → 用命中切片做上下文生成 → 包装成可展示证据。任何异常都退化为"无证据"。 */
+/**
+ * 语义兜底实现：查询改写 → 检索 → 身份校验 → 按文档聚合上下文 → 生成答复。
+ * 无证据、需要澄清身份或只找到相关文件时返回相应结果，不编造证据。
+ */
 @Component
 public class RagSemanticFallback implements SemanticFallback {
     private static final Logger log = LoggerFactory.getLogger(RagSemanticFallback.class);
     private static final int EXCERPT_LIMIT = 200;
-    /** 模型按提示词拒绝回答时的固定口径；命中则视为无证据，避免把"资料不足"包装成 ANSWERED。 */
+    private static final int MAX_DOCUMENTS = 4;
+    private static final int MAX_RELATED_TITLES = 3;
+    /** 模型按提示词拒绝回答时的固定口径；命中则视为没有足够证据直接回答。 */
     private static final Pattern INSUFFICIENT = Pattern.compile("不足以回答|无法回答|资料不足|未找到相关|没有找到相关|无法确定");
 
     private final RagGateway gateway;
@@ -29,84 +40,171 @@ public class RagSemanticFallback implements SemanticFallback {
     }
 
     @Override
-    public Optional<Evidence> answer(String question) {
+    public Outcome answer(String question) {
         return answer(question, null);
     }
 
     @Override
-    public Optional<Evidence> answer(String question, Consumer<String> onToken) {
+    public Outcome answer(String question, Consumer<String> onToken) {
+        Consumer<String> tokens = onToken == null ? token -> {} : onToken;
         if (!gateway.enabled()) {
-            return Optional.empty();
+            return Outcome.none();
         }
+        String rewritten = QueryRewriter.rewrite(question);
+        QueryRewriter.Audience identity = QueryRewriter.identityOf(question);
         List<RagGateway.Hit> hits;
         try {
-            hits = gateway.search(question);
+            hits = gateway.search(rewritten);
         } catch (RagUnavailableException e) {
             log.warn("语义检索不可用，回退到确定性口径: {}", e.getMessage());
-            return Optional.empty();
+            return Outcome.none();
         }
         if (hits == null || hits.isEmpty()) {
-            return Optional.empty();
+            return Outcome.none();
         }
-        RagGateway.Hit top = hits.get(0);
-        String excerpt = stripHeader(top.text());
-        List<RagGateway.Context> contexts = hits.stream()
-            .map(hit -> new RagGateway.Context(hit.versionId(), hit.title(), stripHeader(hit.text())))
-            .toList();
+
+        List<RagGateway.Hit> selected;
+        if (identity != null) {
+            selected = hits.stream().filter(hit -> {
+                QueryRewriter.Audience audience = QueryRewriter.audienceOfTitle(hit.title());
+                return audience == identity || audience == QueryRewriter.Audience.GENERAL;
+            }).toList();
+            if (selected.isEmpty()) {
+                String message = "现有资料中没有找到适合" + identity.label() + "的办事指引。你可以补充更具体的事项后再问，或转人工咨询。";
+                tokens.accept(message);
+                return Outcome.related(message);
+            }
+        } else {
+            Set<QueryRewriter.Audience> audiences = new LinkedHashSet<>();
+            for (RagGateway.Hit hit : hits) {
+                QueryRewriter.Audience audience = QueryRewriter.audienceOfTitle(hit.title());
+                if (audience != QueryRewriter.Audience.GENERAL) audiences.add(audience);
+            }
+            if (audiences.size() >= 2) {
+                List<QueryRewriter.Audience> ordered = QueryRewriter.ordered(audiences);
+                String labels = ordered.stream().map(QueryRewriter.Audience::label).collect(Collectors.joining("、"));
+                String message = "这个问题对不同身份的对象有不同规定，请先确认你的身份：" + labels + "。";
+                List<String> choices = ordered.stream().map(QueryRewriter.Audience::choice).toList();
+                tokens.accept(message);
+                return Outcome.clarify(message, choices);
+            }
+            selected = hits;
+        }
+
+        List<DocumentContext> documents = aggregate(selected);
+        if (documents.isEmpty()) {
+            return Outcome.none();
+        }
+        List<RagGateway.Context> contexts = documents.stream()
+                .map(doc -> new RagGateway.Context(doc.versionId(), doc.title(), doc.text()))
+                .toList();
         AtomicBoolean emitted = new AtomicBoolean(false);
-        Consumer<String> tokens = token -> {
+        Consumer<String> streamTokens = token -> {
             if (token != null && !token.isEmpty()) {
                 emitted.set(true);
-                if (onToken != null) {
-                    onToken.accept(token);
-                }
+                tokens.accept(token);
             }
         };
         String text;
-        RagGateway.Hit evidenceHit = top;
+        DocumentContext evidenceDoc = documents.get(0);
         try {
-            RagGateway.Answer reply = gateway.answerStream(question, contexts, tokens);
+            RagGateway.Answer reply = gateway.answerStream(rewritten, contexts, streamTokens);
             text = reply.answer();
             if (text != null && INSUFFICIENT.matcher(text.replaceAll("\\s+", "")).find()) {
-                log.info("模型判定现有资料不足，按无证据处理");
-                return Optional.empty();
+                log.info("模型判定现有资料不足，改为给出可能相关的文件");
+                String message = relatedMessage(documents);
+                if (!emitted.get()) tokens.accept(message);
+                return Outcome.related(message);
             }
-            evidenceHit = citedHit(hits, reply.cited());
+            evidenceDoc = citedDocument(documents, reply.cited());
         } catch (RagUnavailableException e) {
             if (emitted.get()) {
                 // 已经流出一部分内容后失败：不再拼接检索原文，交给上层按无证据处理
                 log.warn("流式生成中途失败: {}", e.getMessage());
-                return Optional.empty();
+                return Outcome.none();
             }
             // 生成失败但检索有命中：直接返回命中的原文，避免整段问答失联，也不引入未提供的说法
             log.warn("生成失败，改用检索原文: {}", e.getMessage());
-            text = excerpt;
+            text = truncate(documents.get(0).text());
             tokens.accept(text);
         }
         if (text == null || text.isBlank()) {
-            return Optional.empty();
+            return Outcome.none();
         }
-        return Optional.of(toEvidence(evidenceHit, text));
+        return Outcome.answered(toEvidence(evidenceDoc, text));
     }
 
-    /** 回答实际引用的资料优先作为展示来源：多个命中一起喂给模型时，Top1 常常不是它用到的那篇。 */
-    private static RagGateway.Hit citedHit(List<RagGateway.Hit> hits, List<Integer> cited) {
+    /** 按文档聚合：同一文档的多个切片合并成一段上下文，再按文档重新编号（[1] 对应第 1 篇文档）。 */
+    private record DocumentContext(String versionId, String title, String text, double score) {}
+
+    private static List<DocumentContext> aggregate(List<RagGateway.Hit> hits) {
+        Map<String, List<RagGateway.Hit>> grouped = new LinkedHashMap<>();
+        for (RagGateway.Hit hit : hits) {
+            grouped.computeIfAbsent(hit.versionId(), key -> new ArrayList<>()).add(hit);
+        }
+        List<DocumentContext> documents = new ArrayList<>();
+        for (Map.Entry<String, List<RagGateway.Hit>> entry : grouped.entrySet()) {
+            List<RagGateway.Hit> group = new ArrayList<>(entry.getValue());
+            group.sort(Comparator.comparingInt(RagGateway.Hit::chunkNo));
+            double bestScore = group.stream().mapToDouble(RagGateway.Hit::score).max().orElse(0);
+            String title = group.get(0).title();
+            String text = group.stream()
+                    .map(hit -> stripHeader(hit.text()))
+                    .filter(part -> !part.isBlank())
+                    .distinct()
+                    .collect(Collectors.joining("\n\n"));
+            documents.add(new DocumentContext(entry.getKey(), title, text, bestScore));
+        }
+        documents.sort(Comparator.comparingDouble(DocumentContext::score).reversed());
+        return documents.stream().limit(MAX_DOCUMENTS).toList();
+    }
+
+    /** 回答实际引用的文档优先作为展示来源：多个命中一起喂给模型时，Top1 常常不是它用到的那篇。 */
+    private static DocumentContext citedDocument(List<DocumentContext> documents, List<Integer> cited) {
         if (cited != null) {
             for (Integer number : cited) {
-                if (number != null && number >= 1 && number <= hits.size()) {
-                    return hits.get(number - 1);
+                if (number != null && number >= 1 && number <= documents.size()) {
+                    return documents.get(number - 1);
                 }
             }
         }
-        return hits.get(0);
+        return documents.get(0);
     }
 
-    private Evidence toEvidence(RagGateway.Hit top, String text) {
+    private static String relatedMessage(List<DocumentContext> documents) {
+        List<String> titles = shortTitles(documents.stream().map(DocumentContext::title).toList());
+        String message = "现有资料不足以直接回答这个问题";
+        if (!titles.isEmpty()) {
+            message += "，但找到了这几篇可能相关的文件：" + String.join("、", titles);
+        }
+        return message + "。你可以补充身份或具体事项后再问，或转人工咨询。";
+    }
+
+    private static List<String> shortTitles(List<String> titles) {
+        LinkedHashSet<String> unique = new LinkedHashSet<>();
+        for (String title : titles) {
+            String shortTitle = shortTitle(title);
+            if (!shortTitle.isBlank()) unique.add(shortTitle);
+            if (unique.size() >= MAX_RELATED_TITLES) break;
+        }
+        return List.copyOf(unique);
+    }
+
+    private static String shortTitle(String title) {
+        if (title == null) return "";
+        String trimmed = title.strip();
+        int open = trimmed.indexOf('《');
+        int close = trimmed.indexOf('》');
+        if (open >= 0 && close > open) return trimmed.substring(open + 1, close).strip();
+        return trimmed.replaceFirst("^(宁波大学)?关于(印发)?", "").replaceFirst("的通知(（.*）|\\(.*\\))?$", "").strip();
+    }
+
+    private Evidence toEvidence(DocumentContext doc, String text) {
         String versionNo = "v1.0";
         String applicability = "各校区学生";
         try {
             var meta = db.queryForList(
-                "SELECT version_no, applicability FROM knowledge_version WHERE id = ?", top.versionId());
+                    "SELECT version_no, applicability FROM knowledge_version WHERE id = ?", doc.versionId());
             if (!meta.isEmpty()) {
                 Object no = meta.get(0).get("VERSION_NO");
                 Object scope = meta.get(0).get("APPLICABILITY");
@@ -120,7 +218,7 @@ public class RagSemanticFallback implements SemanticFallback {
         } catch (RuntimeException e) {
             log.debug("读取版本元数据失败，使用默认展示值: {}", e.getMessage());
         }
-        return new Evidence("知识库 · " + top.title(), versionNo, applicability, truncate(text.strip()));
+        return new Evidence("知识库 · " + doc.title(), versionNo, applicability, truncate(text.strip()));
     }
 
     /** 入库时片段带「【分类｜标题】」首行，展示与喂模型前去掉，避免回答里混进内部标记。 */

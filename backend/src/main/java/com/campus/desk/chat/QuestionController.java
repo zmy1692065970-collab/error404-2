@@ -35,7 +35,8 @@ class QuestionController {
     /** detail 为 null 表示不修改已有补充说明；空字符串表示清空。 */
     record Feedback(String value, String detail) {}
     record Answer(long id, String text, String answer, String source, String kind, Evidence evidence,
-                  Instant answeredAt, String contextQuestion, String feedback, String feedbackDetail) {}
+                  Instant answeredAt, String contextQuestion, String feedback, String feedbackDetail,
+                  List<String> choices) {}
     private final ChatResolver resolver;
     private final JdbcTemplate db;
     private final SimpleJdbcInsert insert;
@@ -110,14 +111,16 @@ class QuestionController {
         String student = prepared.student();
         String text = prepared.text();
         String source = evidence == null ? null : evidence.title() + " · " + evidence.version();
+        String choices = result.choices() == null || result.choices().isEmpty() ? null : String.join("|", result.choices());
         var values = new MapSqlParameterSource().addValue("student", student).addValue("question", text)
                 .addValue("answer", result.answer()).addValue("citation", source).addValue("kind", result.kind())
                 .addValue("source_title", evidence == null ? null : evidence.title())
                 .addValue("source_version", evidence == null ? null : evidence.version())
                 .addValue("source_scope", evidence == null ? null : evidence.scope())
-                .addValue("answered_at", Timestamp.from(now)).addValue("context_question", result.contextQuestion());
+                .addValue("answered_at", Timestamp.from(now)).addValue("context_question", result.contextQuestion())
+                .addValue("choices", choices);
         long id = insert.executeAndReturnKey(values).longValue();
-        return new Answer(id, text, result.answer(), source, result.kind(), evidence, now, result.contextQuestion(), null, null);
+        return new Answer(id, text, result.answer(), source, result.kind(), evidence, now, result.contextQuestion(), null, null, result.choices());
     }
 
     @GetMapping
@@ -130,9 +133,11 @@ class QuestionController {
         String title = row.getString("source_title");
         String answer = row.getString("answer");
         var evidence = title == null ? null : new Evidence(title, row.getString("source_version"), row.getString("source_scope"), answer);
+        String rawChoices = row.getString("choices");
+        List<String> choices = rawChoices == null || rawChoices.isBlank() ? List.of() : List.of(rawChoices.split("\\|"));
         return new Answer(row.getLong("id"), row.getString("question"), answer, row.getString("citation"), row.getString("kind"),
                 evidence, row.getTimestamp("answered_at").toInstant(), row.getString("context_question"),
-                row.getString("feedback"), row.getString("feedback_detail"));
+                row.getString("feedback"), row.getString("feedback_detail"), choices);
     }
 
     @PostMapping("/{id}/feedback")

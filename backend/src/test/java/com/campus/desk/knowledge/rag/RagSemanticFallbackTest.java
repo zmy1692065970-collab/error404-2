@@ -1,8 +1,11 @@
 package com.campus.desk.knowledge.rag;
 
 import com.campus.desk.knowledge.KnowledgeVersion;
+import com.campus.desk.knowledge.SemanticFallback;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import static org.junit.jupiter.api.Assertions.*;
@@ -11,18 +14,43 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class RagSemanticFallbackTest {
-    private static RagGateway gateway(boolean enabled, RagGateway.Hit[] hits, boolean answerFails) {
-        return new RagGateway() {
-            @Override public boolean enabled() { return enabled; }
-            @Override public boolean healthy() { return enabled; }
-            @Override public List<Hit> search(String query) { return List.of(hits); }
-            @Override public Answer answer(String question, List<Context> contexts) {
-                if (answerFails) throw new RagUnavailableException("answer 503");
-                return new Answer("生成的回答[1]", List.of(1), "rag", 1200);
+    private static final class StubGateway implements RagGateway {
+        boolean enabled = true;
+        List<Hit> hits = List.of();
+        String reply = "生成的回答[1]";
+        List<Integer> cited = List.of(1);
+        boolean answerFails;
+        boolean streamFailsAfterToken;
+        boolean streamSilently;
+        boolean answerMustNotBeCalled;
+        String lastSearch;
+        String lastQuestion;
+        List<Context> lastContexts = List.of();
+
+        @Override public boolean enabled() { return enabled; }
+        @Override public boolean healthy() { return enabled; }
+        @Override public List<Hit> search(String query) { lastSearch = query; return hits; }
+        @Override public Answer answer(String question, List<Context> contexts) {
+            if (answerMustNotBeCalled) throw new AssertionError("不应调用生成");
+            if (answerFails) throw new RagUnavailableException("answer 503");
+            lastQuestion = question;
+            lastContexts = contexts;
+            return new Answer(reply, cited, "rag", 1200);
+        }
+        @Override public Answer answerStream(String question, List<Context> contexts, Consumer<String> onToken) {
+            if (answerMustNotBeCalled) throw new AssertionError("不应调用生成");
+            lastQuestion = question;
+            lastContexts = contexts;
+            if (answerFails) throw new RagUnavailableException("answer 503");
+            if (streamFailsAfterToken) {
+                onToken.accept("先挂失");
+                throw new RagUnavailableException("stream 503");
             }
-            @Override public IngestResult ingest(KnowledgeVersion version) { return new IngestResult(1, false); }
-            @Override public void delete(String versionId) { }
-        };
+            if (!streamSilently) onToken.accept(reply);
+            return new Answer(reply, cited, "rag", 1200);
+        }
+        @Override public IngestResult ingest(KnowledgeVersion version) { return new IngestResult(1, false); }
+        @Override public void delete(String versionId) { }
     }
 
     private static RagGateway.Hit hit() {
@@ -34,141 +62,188 @@ class RagSemanticFallbackTest {
     }
 
     @Test void wrapsGeneratedAnswerAsEvidence() {
-        var fallback = new RagSemanticFallback(gateway(true, new RagGateway.Hit[] {hit()}, false), db());
-        var evidence = fallback.answer("校园卡不见了").orElseThrow();
-        assertEquals("知识库 · 校园卡挂失与补卡", evidence.title());
-        assertEquals("v1.0", evidence.version());
-        assertEquals("生成的回答[1]", evidence.body());
+        StubGateway gateway = new StubGateway();
+        gateway.hits = List.of(hit());
+        var outcome = new RagSemanticFallback(gateway, db()).answer("校园卡不见了");
+        assertEquals(SemanticFallback.Kind.ANSWERED, outcome.kind());
+        assertEquals("知识库 · 校园卡挂失与补卡", outcome.evidence().title());
+        assertEquals("v1.0", outcome.evidence().version());
+        assertEquals("生成的回答[1]", outcome.evidence().body());
     }
 
     @Test void evidenceUsesVersionMetadataWhenPresent() {
         JdbcTemplate db = mock(JdbcTemplate.class);
         when(db.queryForList(anyString(), anyString())).thenReturn(
             List.of(Map.of("VERSION_NO", "v2.1", "APPLICABILITY", "仅本科生")));
-        var fallback = new RagSemanticFallback(gateway(true, new RagGateway.Hit[] {hit()}, false), db);
-        var evidence = fallback.answer("校园卡不见了").orElseThrow();
+        StubGateway gateway = new StubGateway();
+        gateway.hits = List.of(hit());
+        var evidence = new RagSemanticFallback(gateway, db).answer("校园卡不见了").evidence();
         assertEquals("v2.1", evidence.version());
         assertEquals("仅本科生", evidence.scope());
     }
 
     @Test void fallsBackToRetrievedTextWhenGenerationFails() {
-        var fallback = new RagSemanticFallback(gateway(true, new RagGateway.Hit[] {hit()}, true), db());
-        assertEquals("先挂失再补办。", fallback.answer("校园卡不见了").orElseThrow().body());
+        StubGateway gateway = new StubGateway();
+        gateway.hits = List.of(hit());
+        gateway.answerFails = true;
+        assertEquals("先挂失再补办。", new RagSemanticFallback(gateway, db()).answer("校园卡不见了").evidence().body());
     }
 
     @Test void noHitsMeansNoEvidence() {
-        var fallback = new RagSemanticFallback(gateway(true, new RagGateway.Hit[0], false), db());
-        assertTrue(fallback.answer("今天食堂吃什么").isEmpty());
+        StubGateway gateway = new StubGateway();
+        assertEquals(SemanticFallback.Kind.NONE, new RagSemanticFallback(gateway, db()).answer("今天食堂吃什么").kind());
     }
 
     @Test void disabledGatewayMeansNoEvidence() {
-        var fallback = new RagSemanticFallback(gateway(false, new RagGateway.Hit[] {hit()}, false), db());
-        assertTrue(fallback.answer("校园卡不见了").isEmpty());
+        StubGateway gateway = new StubGateway();
+        gateway.enabled = false;
+        gateway.hits = List.of(hit());
+        assertEquals(SemanticFallback.Kind.NONE, new RagSemanticFallback(gateway, db()).answer("校园卡不见了").kind());
     }
 
     @Test void streamingTokensAreForwardedAndEvidenceMatchesFinalAnswer() {
-        RagGateway streaming = new RagGateway() {
-            @Override public boolean enabled() { return true; }
-            @Override public boolean healthy() { return true; }
-            @Override public List<Hit> search(String query) { return List.of(hit()); }
-            @Override public Answer answer(String question, List<Context> contexts) { throw new AssertionError("应走流式"); }
-            @Override public Answer answerStream(String question, List<Context> contexts,
-                                                 java.util.function.Consumer<String> onToken) {
-                onToken.accept("先挂失");
-                onToken.accept("再补卡[1]");
-                return new Answer("先挂失再补卡[1]", List.of(1), "rag", 120);
-            }
-            @Override public IngestResult ingest(KnowledgeVersion version) { return new IngestResult(1, false); }
-            @Override public void delete(String versionId) { }
-        };
-        var tokens = new java.util.ArrayList<String>();
-        var evidence = new RagSemanticFallback(streaming, db()).answer("校园卡不见了", tokens::add).orElseThrow();
-        assertEquals(java.util.List.of("先挂失", "再补卡[1]"), tokens);
-        assertTrue(evidence.body().startsWith("先挂失再补卡"));
+        StubGateway gateway = new StubGateway();
+        gateway.hits = List.of(hit());
+        gateway.reply = "先挂失再补卡[1]";
+        var tokens = new ArrayList<String>();
+        var outcome = new RagSemanticFallback(gateway, db()).answer("校园卡不见了", tokens::add);
+        assertEquals(List.of("先挂失再补卡[1]"), tokens);
+        assertTrue(outcome.evidence().body().startsWith("先挂失再补卡"));
     }
 
     @Test void failureAfterTokensMeansNoEvidenceInsteadOfMixingExcerpt() {
-        RagGateway failing = new RagGateway() {
-            @Override public boolean enabled() { return true; }
-            @Override public boolean healthy() { return true; }
-            @Override public List<Hit> search(String query) { return List.of(hit()); }
-            @Override public Answer answer(String question, List<Context> contexts) { throw new AssertionError("应走流式"); }
-            @Override public Answer answerStream(String question, List<Context> contexts,
-                                                 java.util.function.Consumer<String> onToken) {
-                onToken.accept("先挂失");
-                throw new RagUnavailableException("stream 503");
-            }
-            @Override public IngestResult ingest(KnowledgeVersion version) { return new IngestResult(1, false); }
-            @Override public void delete(String versionId) { }
-        };
-        var tokens = new java.util.ArrayList<String>();
-        assertTrue(new RagSemanticFallback(failing, db()).answer("校园卡不见了", tokens::add).isEmpty());
-        assertEquals(java.util.List.of("先挂失"), tokens);
+        StubGateway gateway = new StubGateway();
+        gateway.hits = List.of(hit());
+        gateway.streamFailsAfterToken = true;
+        var tokens = new ArrayList<String>();
+        var outcome = new RagSemanticFallback(gateway, db()).answer("校园卡不见了", tokens::add);
+        assertEquals(SemanticFallback.Kind.NONE, outcome.kind());
+        assertEquals(List.of("先挂失"), tokens);
     }
 
     @Test void defaultGatewayStreamEmitsWholeAnswerOnce() {
-        var tokens = new java.util.ArrayList<String>();
-        RagGateway simple = gateway(true, new RagGateway.Hit[] {hit()}, false);
-        RagGateway.Answer answer = simple.answerStream("校园卡不见了", List.of(), tokens::add);
+        var tokens = new ArrayList<String>();
+        StubGateway gateway = new StubGateway();
+        gateway.hits = List.of(hit());
+        RagGateway.Answer answer = gateway.answerStream("校园卡不见了", List.of(), tokens::add);
         assertEquals("生成的回答[1]", answer.answer());
-        assertEquals(java.util.List.of("生成的回答[1]"), tokens);
-    }
-
-    private static RagGateway gatewayReplying(String reply, List<Integer> cited, RagGateway.Hit[] hits) {
-        return new RagGateway() {
-            @Override public boolean enabled() { return true; }
-            @Override public boolean healthy() { return true; }
-            @Override public List<Hit> search(String query) { return List.of(hits); }
-            @Override public Answer answer(String question, List<Context> contexts) {
-                return new Answer(reply, cited, "rag", 120);
-            }
-            @Override public IngestResult ingest(KnowledgeVersion version) { return new IngestResult(1, false); }
-            @Override public void delete(String versionId) { }
-        };
+        assertEquals(List.of("生成的回答[1]"), tokens);
     }
 
     @Test void evidenceUsesFirstCitedDocumentWhenTopHitIsNotCited() {
-        var hits = new RagGateway.Hit[] {
-            new RagGateway.Hit("v-graduate", 0, "研究生请假管理办法", "研究生请假规定。", 0.74),
-            new RagGateway.Hit("v-bachelor", 0, "本科学生请假与考勤管理规定", "本科生请假规定。", 0.73)
-        };
-        var fallback = new RagSemanticFallback(gatewayReplying("本科学生请假应提前申请[2]", List.of(2), hits), db());
-        var evidence = fallback.answer("本科生请假审批流程是什么").orElseThrow();
-        assertEquals("知识库 · 本科学生请假与考勤管理规定", evidence.title());
-        assertEquals("本科学生请假应提前申请[2]", evidence.body());
+        StubGateway gateway = new StubGateway();
+        gateway.hits = List.of(
+            new RagGateway.Hit("v-clinic", 0, "校医院就诊与转诊流程", "先去校医院。", 0.78),
+            new RagGateway.Hit("v-bachelor", 0, "本科学生请假与考勤管理规定", "本科生请假规定。", 0.73));
+        gateway.reply = "本科学生请假应提前申请[2]";
+        gateway.cited = List.of(2);
+        var outcome = new RagSemanticFallback(gateway, db()).answer("本科生请假审批流程是什么");
+        assertEquals("知识库 · 本科学生请假与考勤管理规定", outcome.evidence().title());
+        assertEquals("本科学生请假应提前申请[2]", outcome.evidence().body());
     }
 
     @Test void uncitedAnswerFallsBackToTopHit() {
-        var hits = new RagGateway.Hit[] {
+        StubGateway gateway = new StubGateway();
+        gateway.hits = List.of(
             new RagGateway.Hit("v-a", 0, "文档A", "内容A。", 0.7),
-            new RagGateway.Hit("v-b", 0, "文档B", "内容B。", 0.6)
-        };
-        var fallback = new RagSemanticFallback(gatewayReplying("回答没有引用标记", List.of(), hits), db());
-        assertEquals("知识库 · 文档A", fallback.answer("问题").orElseThrow().title());
+            new RagGateway.Hit("v-b", 0, "文档B", "内容B。", 0.6));
+        gateway.reply = "回答没有引用标记";
+        gateway.cited = List.of();
+        assertEquals("知识库 · 文档A", new RagSemanticFallback(gateway, db()).answer("问题").evidence().title());
     }
 
-    @Test void insufficientModelAnswerMeansNoEvidence() {
-        var hits = new RagGateway.Hit[] {new RagGateway.Hit("v-x", 0, "无关文档", "无关内容。", 0.6)};
-        var fallback = new RagSemanticFallback(gatewayReplying("现有资料不足以回答这个问题。", List.of(), hits), db());
-        assertTrue(fallback.answer("在读证明怎么申请").isEmpty());
+    @Test void insufficientModelAnswerBecomesRelatedFilesWithMessage() {
+        StubGateway gateway = new StubGateway();
+        gateway.hits = List.of(new RagGateway.Hit("v-x", 0, "宁波大学关于印发在读证明办理办法的通知", "无关内容。", 0.6));
+        gateway.reply = "现有资料不足以回答这个问题。";
+        gateway.cited = List.of();
+        var tokens = new ArrayList<String>();
+        var outcome = new RagSemanticFallback(gateway, db()).answer("在读证明怎么申请", tokens::add);
+        assertEquals(SemanticFallback.Kind.RELATED, outcome.kind());
+        assertTrue(outcome.message().contains("可能相关的文件"));
+        assertTrue(outcome.message().contains("在读证明办理办法"));
+        assertEquals(List.of("现有资料不足以回答这个问题。"), tokens);
     }
 
-    @Test void streamingInsufficientAnswerStillMeansNoEvidence() {
-        RagGateway streaming = new RagGateway() {
-            @Override public boolean enabled() { return true; }
-            @Override public boolean healthy() { return true; }
-            @Override public List<Hit> search(String query) {
-                return List.of(new RagGateway.Hit("v-x", 0, "无关文档", "无关内容。", 0.6));
-            }
-            @Override public Answer answer(String question, List<Context> contexts) { throw new AssertionError("应走流式"); }
-            @Override public Answer answerStream(String question, List<Context> contexts,
-                                                 java.util.function.Consumer<String> onToken) {
-                onToken.accept("现有资料不足以回答这个问题。");
-                return new Answer("现有资料不足以回答这个问题。", List.of(), "rag", 90);
-            }
-            @Override public IngestResult ingest(KnowledgeVersion version) { return new IngestResult(1, false); }
-            @Override public void delete(String versionId) { }
-        };
-        assertTrue(new RagSemanticFallback(streaming, db()).answer("缓考怎么申请", token -> { }).isEmpty());
+    @Test void insufficientModelAnswerWithoutStreamedTokensEmitsRelatedMessage() {
+        StubGateway gateway = new StubGateway();
+        gateway.hits = List.of(new RagGateway.Hit("v-x", 0, "宁波大学关于印发在读证明办理办法的通知", "无关内容。", 0.6));
+        gateway.reply = "现有资料不足以回答这个问题。";
+        gateway.cited = List.of();
+        gateway.streamSilently = true;
+        var tokens = new ArrayList<String>();
+        var outcome = new RagSemanticFallback(gateway, db()).answer("在读证明怎么申请", tokens::add);
+        assertEquals(SemanticFallback.Kind.RELATED, outcome.kind());
+        assertEquals(List.of(outcome.message()), tokens);
+    }
+
+    @Test void streamingInsufficientAnswerStillReturnsRelatedFiles() {
+        StubGateway gateway = new StubGateway();
+        gateway.hits = List.of(new RagGateway.Hit("v-x", 0, "缓考申请办理说明", "无关内容。", 0.6));
+        gateway.reply = "现有资料不足以回答这个问题。";
+        gateway.cited = List.of();
+        var outcome = new RagSemanticFallback(gateway, db()).answer("缓考怎么申请", token -> { });
+        assertEquals(SemanticFallback.Kind.RELATED, outcome.kind());
+        assertTrue(outcome.message().contains("缓考申请办理说明"));
+    }
+
+    @Test void negatedIdentityIsStrippedAndInternationalDocumentsAreFilteredOut() {
+        StubGateway gateway = new StubGateway();
+        gateway.hits = List.of(
+            new RagGateway.Hit("v-intl", 0, "关于印发《宁波大学外国来华留学生奖学金管理办法（试行）》的通知", "留学生奖学金规定。", 0.7167),
+            new RagGateway.Hit("v-undergrad-a", 0, "关于印发《宁波大学本、专科学生奖学金评定办法》的通知", "本科生奖学金规定。", 0.7012),
+            new RagGateway.Hit("v-undergrad-b", 0, "宁波大学关于印发本科学生奖学金评定办法的通知", "奖学金申请条件。", 0.6951));
+        gateway.reply = "按评定办法申请[1]";
+        gateway.cited = List.of(1);
+        var outcome = new RagSemanticFallback(gateway, db()).answer("我是大二的学生，不是外国人，我想要申请校奖学金，我具体要怎么做，准备哪些资料，达成哪些条件？");
+        assertEquals(SemanticFallback.Kind.ANSWERED, outcome.kind());
+        assertFalse(gateway.lastSearch.contains("不是外国人"));
+        assertFalse(gateway.lastSearch.contains("外国人"));
+        assertTrue(gateway.lastSearch.contains("我是本科生"));
+        assertEquals(2, gateway.lastContexts.size());
+        assertTrue(gateway.lastContexts.stream().noneMatch(c -> c.title().contains("留学生")));
+        assertTrue(outcome.evidence().title().contains("本、专科"));
+    }
+
+    @Test void identityWithoutMatchingDocumentsReturnsRelatedInsteadOfGenerating() {
+        StubGateway gateway = new StubGateway();
+        gateway.hits = List.of(new RagGateway.Hit("v-intl", 0, "关于印发《宁波大学外国来华留学生奖学金管理办法（试行）》的通知", "留学生奖学金规定。", 0.71));
+        gateway.answerMustNotBeCalled = true;
+        var tokens = new ArrayList<String>();
+        var outcome = new RagSemanticFallback(gateway, db()).answer("我是本科生，怎么申请奖学金", tokens::add);
+        assertEquals(SemanticFallback.Kind.RELATED, outcome.kind());
+        assertTrue(outcome.message().contains("没有找到适合本科生的办事指引"));
+        assertEquals(List.of(outcome.message()), tokens);
+    }
+
+    @Test void mixedAudiencesWithoutIdentityAskForClarificationWithOrderedChoices() {
+        StubGateway gateway = new StubGateway();
+        gateway.hits = List.of(
+            new RagGateway.Hit("v-intl", 0, "关于印发《宁波大学外国来华留学生奖学金管理办法（试行）》的通知", "留学生规定。", 0.7066),
+            new RagGateway.Hit("v-undergrad", 0, "关于印发《宁波大学本、专科学生奖学金评定办法》的通知", "本科生规定。", 0.7012),
+            new RagGateway.Hit("v-grad", 0, "关于印发《宁波大学研究生学业奖学金管理办法》的通知", "研究生规定。", 0.6839));
+        gateway.answerMustNotBeCalled = true;
+        var tokens = new ArrayList<String>();
+        var outcome = new RagSemanticFallback(gateway, db()).answer("怎么申请奖学金", tokens::add);
+        assertEquals(SemanticFallback.Kind.CLARIFY, outcome.kind());
+        assertEquals(List.of("我是本科生", "我是研究生", "我是留学生"), outcome.choices());
+        assertTrue(outcome.message().contains("请先确认你的身份：本科生、研究生、留学生"));
+        assertEquals(List.of(outcome.message()), tokens);
+    }
+
+    @Test void sameDocumentChunksAreAggregatedInChunkOrderAndHeaderStripped() {
+        StubGateway gateway = new StubGateway();
+        gateway.hits = List.of(
+            new RagGateway.Hit("v-x", 1, "校园卡挂失与补卡", "【校园卡｜校园卡挂失与补卡】\n第二段内容", 0.66),
+            new RagGateway.Hit("v-x", 0, "校园卡挂失与补卡", "【校园卡｜校园卡挂失与补卡】\n第一段内容", 0.70),
+            new RagGateway.Hit("v-y", 0, "另一文档", "另一文档内容。", 0.60));
+        gateway.reply = "回答[1]";
+        gateway.cited = List.of(1);
+        var outcome = new RagSemanticFallback(gateway, db()).answer("校园卡不见了");
+        assertEquals(SemanticFallback.Kind.ANSWERED, outcome.kind());
+        assertEquals(2, gateway.lastContexts.size());
+        assertEquals("v-x", gateway.lastContexts.get(0).versionId());
+        assertEquals("第一段内容\n\n第二段内容", gateway.lastContexts.get(0).text());
+        assertEquals("v-y", gateway.lastContexts.get(1).versionId());
     }
 }

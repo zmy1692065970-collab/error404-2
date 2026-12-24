@@ -5,14 +5,13 @@ import com.campus.desk.knowledge.SemanticFallback;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ChatResolverTest {
     private final Instant now = Instant.parse("2026-12-10T12:00:00Z");
-    private final SemanticFallback noSemantic = question -> Optional.empty();
+    private final SemanticFallback noSemantic = question -> SemanticFallback.Outcome.none();
 
     @Test void conflictingSourcesDoNotProduceAnAnswer() {
         var resolver = new ChatResolver((topic, at) -> List.of(
@@ -35,16 +34,18 @@ class ChatResolverTest {
     }
 
     @Test void semanticFallbackAnswersWhenRulesMiss() {
-        SemanticFallback semantic = question -> Optional.of(new Evidence("知识库 · 饭卡消磁", "v1.0", "各校区学生", "到校园卡窗口让工作人员处理。"));
+        SemanticFallback semantic = question -> SemanticFallback.Outcome.answered(
+                new Evidence("知识库 · 饭卡消磁", "v1.0", "各校区学生", "到校园卡窗口让工作人员处理。"));
         var resolver = new ChatResolver((topic, at) -> List.of(), semantic);
         var result = resolver.resolve("饭卡消磁了怎么办", null, now);
         assertEquals("ANSWERED", result.kind());
         assertEquals("知识库 · 饭卡消磁", result.evidence().title());
         assertEquals("到校园卡窗口让工作人员处理。", result.answer());
+        assertTrue(result.choices().isEmpty());
     }
 
     @Test void semanticFallbackWithoutEvidenceKeepsTheHonestNoEvidence() {
-        var resolver = new ChatResolver((topic, at) -> List.of(), question -> Optional.empty());
+        var resolver = new ChatResolver((topic, at) -> List.of(), question -> SemanticFallback.Outcome.none());
         assertEquals("NO_EVIDENCE", resolver.resolve("饭卡消磁了怎么办", null, now).kind());
     }
 
@@ -58,14 +59,14 @@ class ChatResolverTest {
 
     @Test void streamingForwardsSemanticTokens() {
         SemanticFallback semantic = new SemanticFallback() {
-            @Override public Optional<Evidence> answer(String question) {
-                return Optional.of(new Evidence("知识库 · 饭卡消磁", "v1.0", "各校区学生", "到窗口处理"));
+            @Override public Outcome answer(String question) {
+                return Outcome.answered(new Evidence("知识库 · 饭卡消磁", "v1.0", "各校区学生", "到窗口处理"));
             }
 
-            @Override public Optional<Evidence> answer(String question, Consumer<String> onToken) {
+            @Override public Outcome answer(String question, Consumer<String> onToken) {
                 onToken.accept("到窗口");
                 onToken.accept("处理");
-                return Optional.of(new Evidence("知识库 · 饭卡消磁", "v1.0", "各校区学生", "到窗口处理"));
+                return Outcome.answered(new Evidence("知识库 · 饭卡消磁", "v1.0", "各校区学生", "到窗口处理"));
             }
         };
         var resolver = new ChatResolver((topic, at) -> List.of(), semantic);
@@ -81,5 +82,42 @@ class ChatResolverTest {
         var result = resolver.resolve("饭卡消磁了怎么办", null, now, tokens::add);
         assertEquals("NO_EVIDENCE", result.kind());
         assertEquals(List.of(result.answer()), tokens);
+    }
+
+    @Test void clarifyKeepsChoicesAndOriginalQuestionForFollowUp() {
+        SemanticFallback semantic = question -> SemanticFallback.Outcome.clarify(
+                "这个问题对不同身份的对象有不同规定，请先确认你的身份：本科生、研究生。",
+                List.of("我是本科生", "我是研究生"));
+        var resolver = new ChatResolver((topic, at) -> List.of(), semantic);
+        List<String> tokens = new ArrayList<>();
+        var result = resolver.resolve("怎么申请奖学金", null, now, tokens::add);
+        assertEquals("CLARIFY", result.kind());
+        assertEquals("怎么申请奖学金", result.contextQuestion());
+        assertEquals(List.of("我是本科生", "我是研究生"), result.choices());
+        assertEquals(List.of(result.answer()), tokens);
+    }
+
+    @Test void identityChoiceReplyReusesPreviousQuestionForSemanticFallback() {
+        List<String> asked = new ArrayList<>();
+        SemanticFallback semantic = question -> {
+            asked.add(question);
+            return SemanticFallback.Outcome.answered(new Evidence("知识库 · 本科学生奖学金评定办法", "v1.0", "全校师生", "按评定办法申请。"));
+        };
+        var resolver = new ChatResolver((topic, at) -> List.of(), semantic);
+        var result = resolver.resolve("我是本科生", "怎么申请奖学金", now);
+        assertEquals("ANSWERED", result.kind());
+        assertEquals(List.of("怎么申请奖学金 我是本科生"), asked);
+        assertNull(result.contextQuestion());
+    }
+
+    @Test void nonIdentityShortReplyIsNotMergedIntoPreviousQuestion() {
+        List<String> asked = new ArrayList<>();
+        SemanticFallback semantic = question -> {
+            asked.add(question);
+            return SemanticFallback.Outcome.none();
+        };
+        var resolver = new ChatResolver((topic, at) -> List.of(), semantic);
+        resolver.resolve("你好", "怎么申请奖学金", now);
+        assertEquals(List.of("你好"), asked);
     }
 }
