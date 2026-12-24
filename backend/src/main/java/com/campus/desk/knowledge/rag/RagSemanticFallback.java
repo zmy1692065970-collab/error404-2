@@ -26,7 +26,6 @@ import org.springframework.stereotype.Component;
 @Component
 public class RagSemanticFallback implements SemanticFallback {
     private static final Logger log = LoggerFactory.getLogger(RagSemanticFallback.class);
-    private static final int EXCERPT_LIMIT = 200;
     private static final int MAX_DOCUMENTS = 3;
     private static final int MAX_CHUNKS_PER_DOCUMENT = 2;
     private static final int PROFILE_LIMIT = 500;
@@ -148,7 +147,7 @@ public class RagSemanticFallback implements SemanticFallback {
             }
             // 生成失败但检索有命中：直接返回命中的原文，避免整段问答失联，也不引入未提供的说法
             log.warn("生成失败，改用检索原文: {}", e.getMessage());
-            text = truncate(documents.get(0).text());
+            text = documents.get(0).text();
             tokens.accept(text);
         }
         if (text == null || text.isBlank()) {
@@ -224,7 +223,7 @@ public class RagSemanticFallback implements SemanticFallback {
         } catch (RuntimeException e) {
             log.debug("读取版本元数据失败，使用默认展示值: {}", e.getMessage());
         }
-        return new Evidence("知识库 · " + doc.title(), versionNo, applicability, truncate(text.strip()));
+        return new Evidence("知识库 · " + doc.title(), versionNo, applicability, text.strip(), doc.versionId());
     }
 
     /** 入库时片段带「【分类｜标题】」首行，展示与喂模型前去掉，避免回答里混进内部标记。 */
@@ -242,7 +241,4 @@ public class RagSemanticFallback implements SemanticFallback {
         return trimmed;
     }
 
-    private static String truncate(String text) {
-        return text.length() <= EXCERPT_LIMIT ? text : text.substring(0, EXCERPT_LIMIT) + "…";
-    }
 }

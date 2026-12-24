@@ -71,3 +71,17 @@ export function saveFeedback(id, value, detail) {
 export function endConversation(id) {
   return api('questions/' + id + '/conversation/end', {})
 }
+
+/**
+ * 打开回答引用的参考资料：新回答带 sourceId 直接取全文；
+ * 旧回答没有 sourceId，按来源标题 + 版本号查找当前已发布的同一资料。
+ */
+export function readPublishedSource(evidence) {
+  if (!evidence) return Promise.reject(new Error('缺少资料来源'))
+  if (evidence.sourceId) {
+    return api('knowledge/published/' + encodeURIComponent(evidence.sourceId))
+  }
+  const params = new URLSearchParams({ title: evidence.title || '' })
+  if (evidence.version) params.set('version', evidence.version)
+  return api('knowledge/published/lookup?' + params.toString())
+}

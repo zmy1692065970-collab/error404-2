@@ -167,6 +167,7 @@ class QuestionController {
                 .addValue("source_title", evidence == null ? null : evidence.title())
                 .addValue("source_version", evidence == null ? null : evidence.version())
                 .addValue("source_scope", evidence == null ? null : evidence.scope())
+                .addValue("source_id", evidence == null ? null : evidence.sourceId())
                 .addValue("answered_at", Timestamp.from(now)).addValue("context_question", result.contextQuestion())
                 .addValue("choices", choices).addValue("conversation_id", prepared.conversationId())
                 .addValue("reply_to", prepared.replyTo());
@@ -235,7 +236,8 @@ class QuestionController {
     private static Stored snapshot(ResultSet row) throws SQLException {
         String title = row.getString("source_title");
         String answer = row.getString("answer");
-        var evidence = title == null ? null : new Evidence(title, row.getString("source_version"), row.getString("source_scope"), answer);
+        var evidence = title == null ? null : new Evidence(title, row.getString("source_version"), row.getString("source_scope"), answer,
+                row.getString("source_id"));
         String rawChoices = row.getString("choices");
         List<String> choices = rawChoices == null || rawChoices.isBlank() ? List.of() : List.of(rawChoices.split("\\|"));
         long rawConversation = row.getLong("conversation_id");

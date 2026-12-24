@@ -40,7 +40,7 @@ def embed_query(text: str) -> list[float]:
         raise RagUnavailable(f"嵌入失败: {exc}") from exc
 
 
-def chat(model: str | None = None, *, temperature: float = 0.1, num_predict: int = 350) -> ChatOllama:
+def chat(model: str | None = None, *, temperature: float = 0.1, num_predict: int = 2048) -> ChatOllama:
     return ChatOllama(
         model=model or SETTINGS.model,
         base_url=SETTINGS.ollama_url,

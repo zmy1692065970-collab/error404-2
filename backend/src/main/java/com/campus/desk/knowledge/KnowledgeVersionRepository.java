@@ -46,6 +46,27 @@ public class KnowledgeVersionRepository {
         return db.query(BASE_SQL + " ORDER BY v.id", MAPPER);
     }
 
+    /** 学生端按版本 ID 查看一份仍然有效且已发布的参考资料全文。 */
+    public KnowledgeVersion findPublishedById(String id) {
+        if (id == null || id.isBlank()) {
+            return null;
+        }
+        return findPublishedByIds(List.of(id)).get(id);
+    }
+
+    /** 兼容旧回答记录：按标题（可带“知识库 · ”前缀已由调用方去掉）与版本号定位已发布资料。 */
+    public KnowledgeVersion findPublishedByTitle(String title, String versionNo) {
+        if (title == null || title.isBlank()) {
+            return null;
+        }
+        boolean withVersion = versionNo != null && !versionNo.isBlank();
+        String sql = BASE_SQL + " AND i.title = ?" + (withVersion ? " AND v.version_no = ?" : "") + " ORDER BY v.id";
+        List<KnowledgeVersion> found = withVersion
+                ? db.query(sql, MAPPER, title.strip(), versionNo.strip())
+                : db.query(sql, MAPPER, title.strip());
+        return found.isEmpty() ? null : found.get(0);
+    }
+
     /** 只返回仍然已发布且有效期内（含 valid_to 当天）的版本。 */
     public Map<String, KnowledgeVersion> findPublishedByIds(Collection<String> ids) {
         if (ids.isEmpty()) {

@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { readPublishedSource } from './module.js'
 
 const props = defineProps({ item: { type: Object, required: true }, busy: Boolean, historical: Boolean })
 const emit = defineEmits(['choose', 'transfer', 'vote', 'detail', 'followup', 'end'])
@@ -24,6 +25,46 @@ const endedLabel = computed(() => props.item.conversationEndReason === 'USER' ? 
 const conversationStatus = computed(() => convActive.value ? '进行中 · 30 分钟无新消息自动结束' : endedLabel.value)
 const followDraft = ref('')
 
+// 参考资料弹窗：点击来源卡片打开引用文档全文
+const sourceOpen = ref(false)
+const sourceLoading = ref(false)
+const sourceError = ref('')
+const sourceDoc = ref(null)
+const sourceEvidence = ref(null)
+let sourceRequest = 0
+async function openSource(evidence) {
+  if (!evidence) return
+  const request = ++sourceRequest
+  sourceOpen.value = true
+  sourceEvidence.value = evidence
+  sourceDoc.value = null
+  sourceError.value = ''
+  sourceLoading.value = true
+  try {
+    const doc = await readPublishedSource(evidence)
+    if (request !== sourceRequest) return
+    sourceDoc.value = doc
+  } catch (error) {
+    if (request !== sourceRequest) return
+    sourceError.value = error?.status === 404
+      ? '这份参考资料已下架或不在有效期内，暂时无法查看全文。'
+      : (error?.message || '资料加载失败，请稍后重试。')
+  } finally {
+    if (request === sourceRequest) sourceLoading.value = false
+  }
+}
+function closeSource() {
+  sourceRequest += 1
+  sourceOpen.value = false
+  sourceLoading.value = false
+  sourceDoc.value = null
+  sourceError.value = ''
+  sourceEvidence.value = null
+}
+function onSourceKey(event) {
+  if (event.key === 'Escape' && sourceOpen.value) closeSource()
+}
+
 const detail = ref(props.item.feedbackDetail || '')
 const detailOpen = ref(false)
 const savedDetail = computed(() => props.item.feedbackDetail || '')
@@ -44,6 +85,7 @@ watch(() => props.item.feedback, value => {
 })
 onMounted(() => {
   clock = setInterval(() => { now.value = Date.now() }, 10000)
+  window.addEventListener('keydown', onSourceKey)
 })
 function submitDetail() {
   emit('detail', props.item, detail.value.trim())
@@ -81,6 +123,7 @@ async function copyAnswer() {
 onBeforeUnmount(() => {
   clearTimeout(copyTimer)
   clearInterval(clock)
+  window.removeEventListener('keydown', onSourceKey)
 })
 </script>
 
@@ -111,7 +154,11 @@ onBeforeUnmount(() => {
 
     <section v-if="item.evidence" class="source-card" aria-label="答复依据">
       <span class="source-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6.5C10.2 5 7.8 4.3 3.5 4.5v13c4.3-.2 6.7.5 8.5 2 1.8-1.5 4.2-2.2 8.5-2v-13c-4.3-.2-6.7.5-8.5 2Z"/><path d="M12 6.5v13M6.5 8.5h2.8M6.5 12h2.8M14.8 8.5h2.8M14.8 12h2.8"/></svg></span>
-      <div class="source-main"><div class="source-title"><small>{{ historical ? '答复时引用' : '资料来源' }}</small><span>引用依据</span></div><strong>{{ item.evidence.title }}</strong></div>
+      <button type="button" class="source-main source-trigger" :aria-label="'查看参考资料全文：' + item.evidence.title" @click="openSource(item.evidence)">
+        <span class="source-title"><small>{{ historical ? '答复时引用' : '资料来源' }}</small><span>引用依据</span></span>
+        <strong>{{ item.evidence.title }}</strong>
+        <span class="source-hint">点击查看全文 →</span>
+      </button>
       <dl class="source-facts">
         <div><dt>版本</dt><dd>{{ item.evidence.version }}</dd></div>
         <div><dt>适用范围</dt><dd>{{ item.evidence.scope }}</dd></div>
@@ -147,11 +194,12 @@ onBeforeUnmount(() => {
             <span class="answer-ai" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.9 5.3L19 10l-5.1 1.7L12 17l-1.9-5.3L5 10l5.1-1.7L12 3ZM19 16l.7 1.9 1.8.6-1.8.6L19 21l-.7-1.9-1.8-.6 1.8-.6L19 16Z"/></svg></span>
             <p><span class="answer-text">{{ turn.answer }}</span><span v-if="turn.streaming" class="streaming-caret" aria-hidden="true">▍</span></p>
           </div>
-          <div v-if="turn.evidence" class="turn-source">
+          <button v-if="turn.evidence" type="button" class="turn-source" :aria-label="'查看参考资料全文：' + turn.evidence.title" @click="openSource(turn.evidence)">
             <small>资料来源</small>
             <strong>{{ turn.evidence.title }}</strong>
             <span>{{ turn.evidence.version }} · {{ turn.evidence.scope }}</span>
-          </div>
+            <em class="source-hint">查看资料 →</em>
+          </button>
           <div v-if="turn.choices && turn.choices.length" class="answer-choices">
             <span>请确认身份</span>
             <button v-for="choice in turn.choices" :key="choice" type="button" :disabled="busy || !convActive" @click="$emit('choose', choice, item.id)">{{ choice }}</button>
@@ -202,6 +250,34 @@ onBeforeUnmount(() => {
       <div class="transfer-copy"><strong>{{ item.kind === 'CLARIFY' ? '补充信息后，仍没有合适的指引？' : '需要更具体的帮助？' }}</strong><p>可以把问题交给人工客服，确认共享后由对应部门继续跟进。</p></div>
       <button type="button" class="transfer-btn" :disabled="busy" @click="$emit('transfer', transferText)">转人工咨询<span aria-hidden="true">→</span></button>
     </div>
+
+    <Teleport to="body">
+      <div v-if="sourceOpen" class="source-modal-backdrop" @click.self="closeSource">
+        <section class="source-modal" role="dialog" aria-modal="true" aria-labelledby="source-modal-title">
+          <header class="source-modal-head">
+            <div class="source-modal-title">
+              <small>参考资料</small>
+              <h3 id="source-modal-title">{{ sourceDoc?.title || sourceEvidence?.title || '参考资料' }}</h3>
+            </div>
+            <button type="button" class="source-close" @click="closeSource">关闭</button>
+          </header>
+          <div class="source-modal-content">
+            <p v-if="sourceLoading" class="source-state">正在加载资料…</p>
+            <p v-else-if="sourceError" class="source-state source-error">{{ sourceError }}</p>
+            <template v-else-if="sourceDoc">
+              <dl class="source-meta">
+                <div><dt>版本</dt><dd>{{ sourceDoc.version }}</dd></div>
+                <div><dt>适用范围</dt><dd>{{ sourceDoc.scope }}</dd></div>
+                <div v-if="sourceDoc.category"><dt>分类</dt><dd>{{ sourceDoc.category }}</dd></div>
+                <div v-if="sourceDoc.validFrom"><dt>有效期</dt><dd>{{ sourceDoc.validFrom }} 至 {{ sourceDoc.validTo || '长期有效' }}</dd></div>
+              </dl>
+              <p v-if="sourceDoc.sourceTitle" class="source-origin">来源：{{ sourceDoc.sourceTitle }}</p>
+              <article class="source-body">{{ sourceDoc.body }}</article>
+            </template>
+          </div>
+        </section>
+      </div>
+    </Teleport>
   </article>
 </template>
 
@@ -233,10 +309,14 @@ onBeforeUnmount(() => {
 .source-icon { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border: 1px solid #d8e8fc; border-radius: 10px; background: #fff; color: #4b7adb; box-shadow: 0 4px 10px #395eb413; }
 .source-icon svg { width: 19px; height: 19px; }
 .source-main { min-width: 0; }
+.source-trigger { display: block; width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.source-trigger:hover strong { color: #315ec8; }
+.source-trigger:focus-visible { outline: 2px solid #3b6ef5; outline-offset: 3px; border-radius: 6px; }
 .source-title { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; }
 .source-title small { color: #5d7fbf; font-size: .59rem; font-weight: 700; letter-spacing: .03em; }
 .source-title span { padding: 1px 5px; border-radius: 4px; background: #e1efff; color: #5a7fc2; font-size: .54rem; font-weight: 600; line-height: 1.55; }
-.source-main>strong { display: block; overflow: hidden; margin-top: 1px; color: #284570; font-size: .77rem; font-weight: 650; line-height: 1.55; text-overflow: ellipsis; white-space: nowrap; }
+.source-main>strong { display: block; margin-top: 1px; color: #284570; font-size: .77rem; font-weight: 650; line-height: 1.55; overflow-wrap: anywhere; }
+.source-hint { display: inline-block; margin-top: 2px; color: #3562df; font-size: .6rem; font-style: normal; font-weight: 600; line-height: 1.5; white-space: nowrap; }
 .source-facts { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 4px 12px; margin: 0; }
 .source-facts div { display: flex; align-items: baseline; gap: 5px; padding-left: 11px; border-left: 1px solid #d6e4f6; white-space: nowrap; }
 .source-facts div:first-child { padding-left: 0; border-left: 0; }
@@ -277,10 +357,32 @@ onBeforeUnmount(() => {
 .turn-answer .answer-ai { width: 21px; height: 21px; border-radius: 7px; }
 .turn-answer .answer-ai svg { width: 12px; height: 12px; }
 .turn-answer p { font-size: .8rem; line-height: 1.8; }
-.turn-source { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 8px; margin-top: 7px; padding: 6px 8px; border: 1px solid #dce9fb; border-radius: 9px; background: #f4f9ff; }
+.turn-source { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 8px; width: 100%; margin-top: 7px; padding: 6px 8px; border: 1px solid #dce9fb; border-radius: 9px; background: #f4f9ff; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: border-color .15s, background .15s; }
+.turn-source:hover { border-color: #a9c4f3; background: #eef6ff; }
+.turn-source:focus-visible { outline: 2px solid #3b6ef5; outline-offset: 2px; }
 .turn-source small { color: #5d7fbf; font-size: .57rem; font-weight: 700; }
 .turn-source strong { flex: 1; min-width: 0; color: #2c4874; font-size: .7rem; font-weight: 650; line-height: 1.5; overflow-wrap: anywhere; }
 .turn-source span { color: #6d84aa; font-size: .58rem; white-space: nowrap; }
+.turn-source .source-hint { flex: none; margin-top: 0; font-size: .59rem; }
+
+/* 参考资料全文弹窗 */
+.source-modal-backdrop { position: fixed; inset: 0; z-index: 1200; display: grid; place-items: center; padding: 20px; background: #17283f8c; }
+.source-modal { display: flex; flex-direction: column; width: min(780px, 100%); max-height: 88vh; overflow: hidden; border-radius: 18px; background: #fff; box-shadow: 0 24px 70px #0d1f3973; }
+.source-modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 18px 22px 13px; border-bottom: 1px solid #e3ecf8; }
+.source-modal-title { min-width: 0; }
+.source-modal-title small { display: block; color: #5d7fbf; font-size: .62rem; font-weight: 700; letter-spacing: .04em; }
+.source-modal-title h3 { margin: 4px 0 0; color: #203556; font-size: 1rem; font-weight: 650; line-height: 1.55; overflow-wrap: anywhere; }
+.source-close { flex: none; padding: 5px 12px; border: 1px solid #d9e5f4; border-radius: 999px; background: #fff; color: #52688d; font-size: .68rem; line-height: 1.5; cursor: pointer; }
+.source-close:hover { border-color: #aac2ee; background: #f2f7ff; color: #315ec8; }
+.source-modal-content { overflow-y: auto; padding: 14px 22px 22px; }
+.source-state { margin: 28px 0; color: #6d7f9c; font-size: .8rem; line-height: 1.7; text-align: center; }
+.source-error { color: #ad4238; }
+.source-meta { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0 0 8px; }
+.source-meta div { display: flex; align-items: baseline; gap: 5px; }
+.source-meta dt { color: #8398bb; font-size: .62rem; }
+.source-meta dd { margin: 0; color: #3e5b88; font-size: .68rem; font-weight: 600; }
+.source-origin { margin: 0 0 10px; color: #8a99b1; font-size: .62rem; line-height: 1.6; overflow-wrap: anywhere; }
+.source-body { margin: 0; padding: 14px 16px; border: 1px solid #dfe9f6; border-radius: 12px; background: #f8fbff; color: #263b5c; font-size: .86rem; line-height: 1.95; white-space: pre-wrap; overflow-wrap: anywhere; }
 .turn-feedback { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; margin-top: 8px; }
 .turn-feedback>span { color: #6d7f9c; font-size: .62rem; }
 .turn-feedback .feedback-votes button { padding: 3px 7px; font-size: .61rem; }

@@ -88,6 +88,19 @@ class RagSemanticFallbackTest {
         assertEquals("知识库 · 校园卡挂失与补卡", outcome.evidence().title());
         assertEquals("v1.0", outcome.evidence().version());
         assertEquals("生成的回答[1]", outcome.evidence().body());
+        assertEquals("v-card-1", outcome.evidence().sourceId());
+    }
+
+    @Test void longGeneratedAnswerIsNotTruncated() {
+        StubGateway gateway = new StubGateway();
+        gateway.hits = List.of(hit());
+        String longAnswer = "你需要按照以下步骤申请校级奖学金：先满足基本条件，再准备相关证明材料，最后在规定时间内登录网上服务大厅申报[1]。".repeat(12);
+        assertTrue(longAnswer.length() > 500);
+        gateway.reply = longAnswer;
+        var outcome = new RagSemanticFallback(gateway, db()).answer("校园卡不见了");
+        assertEquals(SemanticFallback.Kind.ANSWERED, outcome.kind());
+        assertEquals(longAnswer, outcome.evidence().body());
+        assertFalse(outcome.evidence().body().endsWith("…"));
     }
 
     @Test void evidenceUsesVersionMetadataWhenPresent() {
