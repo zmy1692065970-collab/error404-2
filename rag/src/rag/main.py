@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from contextlib import asynccontextmanager
@@ -13,7 +14,7 @@ from . import store
 from .answer import generate, parse_citations, stream_generate, strip_invalid_citations, template_answer
 from .config import SETTINGS
 from .db import RagDbError, count_chunks, ensure_schema
-from .embedding import RagUnavailable, ollama_ready
+from .embedding import RagUnavailable, ollama_ready, warmup
 from .models import (
     AnswerRequest,
     AnswerResponse,
@@ -31,12 +32,26 @@ log = logging.getLogger("rag")
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    warmup_task = None
     try:
         ensure_schema()
         log.info("向量库就绪，当前切片数=%s", count_chunks())
     except Exception as exc:  # noqa: BLE001 - 启动不阻断，接口会如实报错
         log.warning("向量库初始化失败（服务仍启动）：%s", exc)
-    yield
+    warmup_task = asyncio.create_task(asyncio.to_thread(_warmup))
+    try:
+        yield
+    finally:
+        if warmup_task is not None:
+            warmup_task.cancel()
+
+
+def _warmup() -> None:
+    try:
+        warmup()
+        log.info("模型预热完成：嵌入与生成模型已常驻")
+    except Exception as exc:  # noqa: BLE001 - 预热失败不阻断服务，只记录告警
+        log.warning("模型预热失败（首轮请求可能较慢）：%s", exc)
 
 
 app = FastAPI(title="campus-rag", version="0.1.0", lifespan=lifespan)

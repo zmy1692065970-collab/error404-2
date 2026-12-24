@@ -54,3 +54,25 @@ def ollama_ready() -> tuple[bool, str]:
         return True, "ok"
     except Exception as exc:  # noqa: BLE001
         return False, f"Ollama 不可达: {exc}"
+
+
+def warmup() -> None:
+    """启动时预热嵌入与生成模型并常驻内存（keep_alive=-1），避免首轮请求冷加载超时。"""
+    embed = httpx.post(
+        f"{SETTINGS.ollama_url}/api/embed",
+        json={"model": SETTINGS.embed_model, "input": "预热", "keep_alive": -1},
+        timeout=120.0,
+    )
+    embed.raise_for_status()
+    chat_ = httpx.post(
+        f"{SETTINGS.ollama_url}/api/generate",
+        json={
+            "model": SETTINGS.model,
+            "prompt": "你好",
+            "stream": False,
+            "keep_alive": -1,
+            "options": {"num_predict": 1},
+        },
+        timeout=120.0,
+    )
+    chat_.raise_for_status()
