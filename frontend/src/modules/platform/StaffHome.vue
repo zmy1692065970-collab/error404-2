@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { acceptTicket, getTicket, listDepartmentTickets, sendTicketMessage } from '../tickets/module.js'
 
 const props = defineProps({ identity: Object })
-const emit = defineEmits(['logout', 'back'])
+const emit = defineEmits(['logout'])
 
 const ROLE_LABELS = { AGENT: '人工客服', ADMIN: '系统管理员', STAFF: '知识维护工作人员' }
 const roleLabel = computed(() => ROLE_LABELS[props.identity?.role] || props.identity?.role || '')
@@ -15,6 +15,14 @@ const tickets = ref([])
 const loading = ref(false), loaded = ref(false), error = ref('')
 const activeTicket = ref(null), messages = ref([]), replyDraft = ref(''), ticketBusy = ref(false), ticketError = ref('')
 const pendingCount = computed(() => tickets.value.filter(ticket => ticket.status === '待受理').length)
+const selectedDepartment = ref('')
+const pendingOnly = ref(false)
+const hasFilter = computed(() => Boolean(selectedDepartment.value) || pendingOnly.value)
+const filteredTickets = computed(() => tickets.value.filter(ticket =>
+  (!selectedDepartment.value || ticket.department === selectedDepartment.value)
+  && (!pendingOnly.value || ticket.status === '待受理')
+))
+const filterDescription = computed(() => [selectedDepartment.value, pendingOnly.value ? '待受理' : ''].filter(Boolean).join(' · '))
 const timeFormat = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
 
 async function loadTickets() {
@@ -36,9 +44,29 @@ function shortId(id) {
   return String(id || '').slice(0, 8).toUpperCase()
 }
 function statusTone(status) {
+  if (status === '已撤销') return 'withdrawn'
   if (status === '已关闭' || status === '已解决' || status === '已完成') return 'done'
   if (status === '已受理' || status === '处理中' || status === '已回复') return 'active'
   return 'waiting'
+}
+function canReply(status) {
+  return status === '处理中' || status === '已回复'
+}
+function replyPlaceholder(ticket) {
+  if (ticket.status === '待受理') return '请先受理咨询单，再回复学生。'
+  if (ticket.status === '已关闭') return '咨询单已关闭，学生重新开启后才能继续回复。'
+  if (ticket.status === '已撤销') return '学生已撤销咨询，无需继续回复。'
+  return '说明处理结果或需要学生补充的信息…'
+}
+function toggleDepartment(department) {
+  selectedDepartment.value = selectedDepartment.value === department ? '' : department
+}
+function togglePendingOnly() {
+  pendingOnly.value = !pendingOnly.value
+}
+function showAllTickets() {
+  selectedDepartment.value = ''
+  pendingOnly.value = false
 }
 
 async function openTicket(ticket) {
@@ -92,32 +120,48 @@ onMounted(() => {
 </script>
 
 <template>
-  <main class="staff-shell">
-    <div class="staff-page">
-      <header class="staff-head">
-        <div class="staff-who">
-          <span class="staff-avatar" aria-hidden="true">{{ initial }}</span>
-          <div>
-            <p class="staff-role">{{ roleLabel }}工作台</p>
-            <h1>{{ identity.name }}</h1>
-            <p class="staff-account">{{ identity.username }}</p>
-          </div>
-        </div>
-        <button type="button" class="staff-logout" @click="emit('logout')">退出登录</button>
-      </header>
+  <div class="workspace">
+    <aside class="rail">
+      <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>人工客服</div>
+      <nav aria-label="人工客服导航">
+        <button type="button" aria-current="page"><span class="nav-icon" aria-hidden="true">✉</span>咨询单</button>
+      </nav>
+      <div class="agent-ident">
+        <small>当前身份</small>
+        <p><b>{{ identity.name }}</b> · {{ roleLabel }}</p>
+        <p class="hint">仅能查看并处理授权部门的学生咨询单。</p>
+      </div>
+      <div class="account">
+        <span class="avatar" aria-hidden="true">{{ initial }}</span>
+        <div><small>{{ roleLabel }}</small><strong>{{ identity.username }}</strong></div>
+        <button type="button" @click="emit('logout')">退出</button>
+      </div>
+    </aside>
 
+    <main class="desk">
+      <div class="breadcrumb">人工客服 <span>/</span> 咨询单</div>
+      <div class="intro">
+        <h1 id="staff-ticket-title">部门咨询单</h1>
+        <p>查看并回复授权部门内学生提交的咨询单。</p>
+      </div>
       <template v-if="isAgent">
         <section class="agent-summary" aria-label="客服工作台概览">
           <div class="agent-depts">
-            <p>授权部门</p>
+            <p>授权部门 <span class="filter-hint">点击筛选</span></p>
             <ul class="dept-list">
-              <li v-for="dept in identity.departments" :key="dept">{{ dept }}</li>
+              <li v-for="dept in identity.departments" :key="dept">
+                <button type="button" class="dept-chip" :class="{ active: selectedDepartment === dept }" :aria-pressed="selectedDepartment === dept" :title="selectedDepartment === dept ? '再次点击取消筛选' : `只看${dept}的咨询单`" @click="toggleDepartment(dept)">{{ dept }}</button>
+              </li>
               <li v-if="!identity.departments?.length" class="muted">尚未授权任何部门</li>
             </ul>
           </div>
           <div class="agent-stats">
-            <div><strong>{{ pendingCount }}</strong><span>待受理</span></div>
-            <div><strong>{{ tickets.length }}</strong><span>全部咨询单</span></div>
+            <button type="button" class="stat-card" :class="{ active: pendingOnly }" :aria-pressed="pendingOnly" :title="pendingOnly ? '再次点击取消待受理筛选' : '只看待受理的咨询单'" @click="togglePendingOnly">
+              <strong>{{ pendingCount }}</strong><span>待受理</span>
+            </button>
+            <button type="button" class="stat-card" :class="{ active: !hasFilter }" :aria-pressed="!hasFilter" title="查看全部授权部门的咨询单" @click="showAllTickets">
+              <strong>{{ tickets.length }}</strong><span>全部咨询单</span>
+            </button>
           </div>
         </section>
 
@@ -125,11 +169,15 @@ onMounted(() => {
           <header class="ticket-panel-head">
             <div>
               <p class="panel-kicker">人工咨询</p>
-              <h2 id="staff-ticket-title">部门咨询单</h2>
               <p>仅显示当前账号授权部门内，学生提交的咨询单。</p>
             </div>
             <button type="button" class="refresh" :disabled="loading" @click="loadTickets">{{ loading ? '读取中…' : '刷新' }}</button>
           </header>
+          <div v-if="tickets.length && !error" class="filter-bar" aria-live="polite">
+            <p v-if="hasFilter">当前筛选：<strong>{{ filterDescription }}</strong><span> · {{ filteredTickets.length }} 条咨询单</span></p>
+            <p v-else>点击上方<span class="filter-hint">授权部门</span>或统计卡片，可筛选查看对应咨询单。</p>
+            <button v-if="hasFilter" type="button" class="panel-link" @click="showAllTickets">清除筛选</button>
+          </div>
 
           <p v-if="error" class="panel-error" role="alert">
             {{ error }}
@@ -145,9 +193,15 @@ onMounted(() => {
             <strong>授权部门还没有咨询单</strong>
             <p>学生提交咨询后，会按所选承接部门出现在这里。</p>
           </div>
+          <div v-else-if="tickets.length && !filteredTickets.length" class="panel-empty">
+            <span aria-hidden="true">✉</span>
+            <strong>当前筛选下没有咨询单</strong>
+            <p>「{{ filterDescription }}」暂时没有匹配记录，可以切换其他部门或状态。</p>
+            <button type="button" class="filter-reset" @click="showAllTickets">查看全部咨询单</button>
+          </div>
 
-          <div v-else-if="tickets.length" class="staff-ticket-list">
-            <article v-for="ticket in tickets" :key="ticket.id" class="staff-ticket">
+          <div v-else-if="filteredTickets.length" class="staff-ticket-list">
+            <article v-for="ticket in filteredTickets" :key="ticket.id" class="staff-ticket">
               <div class="ticket-top">
                 <span class="ticket-status" :class="statusTone(ticket.status)">{{ ticket.status }}</span>
                 <time :datetime="ticket.createdAt">{{ formatTime(ticket.createdAt) }}</time>
@@ -183,10 +237,10 @@ onMounted(() => {
             </div>
             <form class="dialog-composer" @submit.prevent="sendReply">
               <label for="staff-ticket-reply">回复学生</label>
-              <textarea id="staff-ticket-reply" v-model="replyDraft" :disabled="ticketBusy || activeTicket.status === '已关闭'" maxlength="1000" rows="2" :placeholder="activeTicket.status === '已关闭' ? '咨询单已关闭，学生重新开启后才能继续回复。' : '说明处理结果或需要学生补充的信息…'"></textarea>
+              <textarea id="staff-ticket-reply" v-model="replyDraft" :disabled="ticketBusy || !canReply(activeTicket.status)" maxlength="1000" rows="2" :placeholder="replyPlaceholder(activeTicket)"></textarea>
               <div class="dialog-composer-foot">
                 <small>{{ replyDraft.length }} / 1000</small>
-                <button type="submit" class="dialog-send" :disabled="ticketBusy || !replyDraft.trim() || activeTicket.status === '已关闭'">{{ ticketBusy ? '发送中…' : '发送回复' }}</button>
+                <button type="submit" class="dialog-send" :disabled="ticketBusy || !replyDraft.trim() || !canReply(activeTicket.status)">{{ ticketBusy ? '发送中…' : '发送回复' }}</button>
               </div>
             </form>
           </section>
@@ -208,38 +262,40 @@ onMounted(() => {
         </p>
       </section>
 
-      <footer class="staff-actions">
-        <button type="button" class="staff-link" @click="emit('back')">返回首页</button>
-      </footer>
-    </div>
-  </main>
+    </main>
+  </div>
 </template>
 
 <style scoped>
-.staff-shell { min-height: 100svh; padding: clamp(20px, 4vw, 56px); background: linear-gradient(135deg, #eef4ff 0%, #f6f8fd 50%, #f1f6fb 100%); }
-.staff-page { width: min(1080px, 100%); margin: 0 auto }
-.staff-head { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: clamp(20px, 3vw, 30px); margin-bottom: 18px; background: #fff; border: 1px solid #e3ebf7; border-radius: 18px; box-shadow: 0 16px 40px #2b4a7a12 }
-.staff-who { display: flex; align-items: center; gap: 15px; min-width: 0 }
-.staff-avatar { width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; background: linear-gradient(135deg, #3b6ef5, #7b5cf0); color: #fff; font: 600 24px Georgia, serif; flex: none }
-.staff-role { margin: 0 0 2px; color: #3b6ef5; font-size: .73rem; font-weight: 700; letter-spacing: .08em }
-.staff-head h1 { font: 700 clamp(1.35rem, 2.2vw, 1.8rem)/1.3 var(--serif); color: #16233f }
-.staff-account { margin-top: 3px; color: var(--muted); font-size: .8rem; font-weight: 400 }
-.staff-logout { flex: none; border: 1px solid #d7e2f4; background: #fff; color: #55658a; border-radius: 9px; padding: 8px 15px; font-size: .82rem; font-weight: 600 }
-.staff-logout:hover { border-color: #9cb8f5; color: #3b6ef5 }
+.agent-ident { margin-top:auto; padding-top:18px; border-top:1px solid #e3ebf7 }
+.agent-ident small { display:block; color:#7c8aa6; font-size:.72rem; letter-spacing:.08em; margin-bottom:8px }
+.agent-ident p { margin:0; color:#1c2b4a; font-size:.92rem }
+.agent-ident .hint { margin-top:8px; color:#7c8aa6; font-size:.72rem; line-height:1.55 }
 .agent-summary { display: flex; align-items: center; justify-content: space-between; gap: 22px; padding: 20px 24px; margin-bottom: 18px; background: #fff; border: 1px solid #e3ebf7; border-radius: 16px; box-shadow: 0 8px 24px #2b4a7a0d }
 .agent-depts { min-width: 0 }
 .agent-depts>p, .panel-kicker { margin: 0 0 4px; color: #8a98b2; font-size: .72rem; font-weight: 650; letter-spacing: .08em }
+.filter-hint { margin-left: 4px; color: #3b6ef5; font-size: .68rem; font-weight: 500; letter-spacing: 0 }
 .dept-list { list-style: none; display: flex; flex-wrap: wrap; gap: 7px; padding: 0; margin: 0 }
-.dept-list li { background: #edf3ff; color: #2f5fc8; border: 1px solid #d5e2ff; border-radius: 999px; padding: 4px 11px; font-size: .79rem; font-weight: 600 }
+.dept-list li { display: flex }
+.dept-chip { background: #edf3ff; color: #2f5fc8; border: 1px solid #d5e2ff; border-radius: 999px; padding: 4px 11px; font-size: .79rem; font-weight: 600; cursor: pointer; transition: background-color .16s ease, border-color .16s ease, color .16s ease, box-shadow .16s ease }
+.dept-chip:hover { background: #e2ecff; border-color: #9dbbf9 }
+.dept-chip.active { background: #3b6ef5; border-color: #3b6ef5; color: #fff; box-shadow: 0 3px 9px #3b6ef540 }
+.dept-chip:focus-visible, .stat-card:focus-visible, .filter-reset:focus-visible { outline: 2px solid #3b6ef5; outline-offset: 2px }
 .muted { background: #f2f4f8 !important; color: #8a98b2 !important; border-color: #e4e9f2 !important }
 .agent-stats { display: flex; gap: 10px; flex: none }
-.agent-stats>div { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 82px; padding: 8px 13px; border: 1px solid #e4ecf8; border-radius: 12px; background: #fbfcff }
+.stat-card { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 82px; padding: 8px 13px; border: 1px solid #e4ecf8; border-radius: 12px; background: #fbfcff; cursor: pointer; transition: background-color .16s ease, border-color .16s ease, box-shadow .16s ease }
+.stat-card:hover { border-color: #9dbbf9; background: #f4f8ff }
+.stat-card.active { border-color: #7da4f8; background: #edf4ff; box-shadow: 0 4px 12px #3b6ef51f }
+.stat-card.active span { color: #2f5fc8; font-weight: 650 }
 .agent-stats strong { color: #16233f; font: 650 1.25rem/1.3 var(--serif) }
 .agent-stats span { color: #8a98b2; font-size: .7rem }
 .ticket-panel { padding: clamp(20px, 2.6vw, 30px); background: #fff; border: 1px solid #e3ebf7; border-radius: 18px; box-shadow: 0 12px 34px #2b4a7a12 }
 .ticket-panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; padding-bottom: 16px; border-bottom: 1px solid #eef2f9 }
-.ticket-panel-head h2 { margin: 0; color: #16233f; font: 650 1.15rem/1.4 var(--serif) }
 .ticket-panel-head p:last-child { margin: 6px 0 0; color: #8a98b2; font-size: .8rem }
+.filter-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 11px 2px 0; color: #7b8ba7; font-size: .78rem }
+.filter-bar p { margin: 0 }
+.filter-bar strong { color: #2f5fc8; font-weight: 650 }
+.filter-bar .filter-hint { margin: 0 2px }
 .refresh { flex: none; border: 1px solid #d7e2f4; background: #fff; color: #3b6ef5; border-radius: 9px; padding: 7px 15px; font-size: .8rem; font-weight: 600 }
 .refresh:hover:enabled { border-color: #9cb8f5; background: #f4f8ff }
 .panel-error { margin: 16px 0 0; padding: 10px 12px; border: 1px solid #f3c2bc; border-radius: 9px; background: #fdf3f2; color: #b42318; font-size: .82rem }
@@ -249,6 +305,8 @@ onMounted(() => {
 .panel-empty>span { display: grid; place-items: center; width: 46px; height: 46px; margin-bottom: 4px; border: 1px solid #dce7f7; border-radius: 15px; background: linear-gradient(135deg, #f2f6ff, #f7f3ff); color: #7d95c4; font-size: 1.15rem }
 .panel-empty strong { color: #33446a; font-size: .9rem; font-weight: 650 }
 .panel-empty p { margin: 0 }
+.filter-reset { margin-top: 8px; padding: 7px 15px; border: 1px solid #b9cffb; border-radius: 9px; background: #f4f8ff; color: #2f5fc8; font-size: .78rem; font-weight: 600; cursor: pointer }
+.filter-reset:hover { border-color: #7ea6f8; background: #eaf2ff }
 .staff-ticket-list { display: grid; gap: 12px; margin-top: 16px }
 .staff-ticket { padding: 17px 19px; border: 1px solid #e4ecf8; border-radius: 14px; background: #fbfcff }
 .ticket-top { display: flex; align-items: center; justify-content: space-between; gap: 10px }
@@ -257,6 +315,7 @@ onMounted(() => {
 .ticket-status.waiting { color: #a15f08; background: #fff4e2; border: 1px solid #f5dcb8 }
 .ticket-status.active { color: #2f62d4; background: #edf3ff; border: 1px solid #d4e2ff }
 .ticket-status.done { color: #217a50; background: #ecf9f1; border: 1px solid #c7ebd6 }
+.ticket-status.withdrawn { color: #667085; background: #f2f4f7; border: 1px solid #dfe3e8 }
 .ticket-top time { color: #9aa7bd; font-size: .72rem }
 .ticket-dept { margin: 11px 0 4px; color: #6b7c99; font-size: .76rem }
 .staff-ticket h3 { margin: 0; color: #293b5c; font-size: .98rem; font-weight: 600; line-height: 1.65; overflow-wrap: anywhere }
@@ -299,14 +358,13 @@ onMounted(() => {
 .staff-block h2 { font: 650 1.05rem/1.4 var(--serif); margin-bottom: 10px }
 .staff-note { color: #4b5b66; font-size: .9rem; line-height: 1.8 }
 .staff-note code { background: #eef1ee; border-radius: 4px; padding: 1px 6px; font-size: .82rem }
-.staff-actions { display: flex; align-items: center; gap: 14px; margin-top: 18px; padding: 4px 4px 0 }
-.staff-link { background: none; border: 0; color: #6b7c99; font-size: .82rem; text-decoration: underline }
+@media (max-width: 760px) {
+  .agent-ident { display: none }
+}
 @media (max-width: 640px) {
-  .staff-head { align-items: flex-start; padding: 17px }
-  .staff-avatar { width: 44px; height: 44px; font-size: 20px }
   .agent-summary { align-items: stretch; flex-direction: column; padding: 16px }
   .agent-stats { width: 100% }
-  .agent-stats>div { flex: 1 }
+  .stat-card { flex: 1 }
   .ticket-panel-head { flex-direction: column }
 }
 </style>

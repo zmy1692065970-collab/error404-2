@@ -43,3 +43,8 @@ export function closeTicket(id) {
 export function reopenTicket(id) {
   return api('tickets/' + encodeURIComponent(id) + '/reopen', {})
 }
+
+/** 学生撤销尚未终结的咨询单。 */
+export function withdrawTicket(id) {
+  return api('tickets/' + encodeURIComponent(id) + '/withdraw', {})
+}

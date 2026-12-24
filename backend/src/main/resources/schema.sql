@@ -26,6 +26,9 @@ CREATE TABLE IF NOT EXISTS ticket_message (
     created_at TIMESTAMP NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ticket_message_ticket ON ticket_message(ticket_id, id);
+-- 提交幂等：同一学生的同一请求标识只能对应一张咨询单；历史数据保持 NULL。
+ALTER TABLE student_ticket ADD COLUMN IF NOT EXISTS request_id VARCHAR(64);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_student_ticket_request ON student_ticket(student, request_id);
 -- 把旧版本保存的部门简写迁移为规范全称，保证既有咨询单仍能被对应客服看到
 UPDATE student_ticket SET department='校园卡服务中心' WHERE department='校园卡';
 UPDATE student_ticket SET department='教务处' WHERE department='教务';

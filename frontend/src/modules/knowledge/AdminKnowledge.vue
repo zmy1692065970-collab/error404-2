@@ -1,54 +1,9 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref } from 'vue'
 import { admin, categories } from './module.js'
 
-const emit = defineEmits(['close', 'identity'])
-const session = ref(null)
-const identity = computed(() => session.value || { user: '', role: 'STAFF' })
-const roleName = { STAFF: '知识维护' }
-const ACCOUNTS = [
-  { username: 'staff01', password: 'staff123', name: '林编辑', role: 'STAFF' },
-  { username: 'staff02', password: 'staff123', name: '王审核', role: 'STAFF' }
-]
-const loginName = ref('')
-const loginPass = ref('')
-const loginError = ref('')
-const signing = ref(false)
-
-async function signIn() {
-  loginError.value = ''
-  if (!loginName.value.trim() || !loginPass.value) { loginError.value = '请填写账号和密码。'; return }
-  signing.value = true
-  try {
-    const found = await admin.login(loginName.value.trim(), loginPass.value)
-    if (found.role !== 'STAFF') {
-      try { await admin.logout() } catch { /* 忽略 */ }
-      loginError.value = '当前账号不是知识维护工作人员，请使用 staff01 / staff02 登录。'
-      return
-    }
-    session.value = { user: found.name, role: found.role, username: found.username }
-    emit('identity', found)
-    page.value = '条目'
-    filter.value = '全部'
-    error.value = ''; notice.value = ''
-    await load()
-  } catch (e) {
-    loginError.value = e.message || '登录失败，请稍后重试。'
-  } finally {
-    signing.value = false
-  }
-}
-function fill(account) {
-  loginName.value = account.username
-  loginPass.value = account.password
-  loginError.value = ''
-}
-async function signOut() {
-  try { await admin.logout() } catch { /* 会话已失效也返回登录表单 */ }
-  session.value = null
-  loginError.value = ''
-  error.value = ''; notice.value = ''
-}
+const props = defineProps({ identity: Object })
+const emit = defineEmits(['logout'])
 
 const page = ref('条目')
 const filter = ref('全部')
@@ -183,7 +138,7 @@ function expireNow() {
 }
 
 function isMine(item) {
-  const me = identity.value.user
+  const me = props.identity?.name || ''
   return item.submitter === me || (!item.submitter && item.owner === me)
 }
 function canSubmit(item) { return item.status === '草稿' }
@@ -191,43 +146,10 @@ function canWithdraw(item) { return item.status === '待审核' && isMine(item) 
 function canApprove(item) { return item.status === '待审核' && !isMine(item) }
 function canEdit(item) { return item.status === '草稿' || item.status === '已下架' }
 const canOffline = (item) => item.status === '已发布'
-
-onMounted(async () => {
-  if (session.value) { refresh(); return }
-  try {
-    const current = await admin.current()
-    if (current.kind === 'STAFF' && current.role === 'STAFF') {
-      session.value = { user: current.name, role: current.role, username: current.username }
-      emit('identity', current)
-      await load()
-    }
-  } catch { /* 未登录：显示登录表单 */ }
-})
 </script>
 
 <template>
-  <div v-if="!session" class="login">
-    <div class="login-card">
-      <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>知识运营</div>
-      <h1>工作人员登录</h1>
-      <p class="login-hint">使用统一的工作人员账号（知识维护）；每位工作人员都能编写条目，也能审核别人的条目，自己编写或提交的条目要由另一位同事审核。</p>
-      <form @submit.prevent="signIn">
-        <label for="k-user">账号</label>
-        <input id="k-user" v-model.trim="loginName" autocomplete="username" placeholder="例如 staff01">
-        <label for="k-pass">密码</label>
-        <input id="k-pass" v-model="loginPass" type="password" autocomplete="current-password" placeholder="请输入密码">
-        <p v-if="loginError" class="login-error" role="alert">{{ loginError }}</p>
-        <button class="primary block" :disabled="signing">{{ signing ? '登录中…' : '登录' }}</button>
-      </form>
-      <div class="accounts">
-        <button v-for="account in ACCOUNTS" :key="account.username" type="button" :disabled="signing" @click="fill(account)">
-          {{ account.name }} {{ account.username }} / {{ account.password }}
-        </button>
-      </div>
-      <button class="link back" type="button" @click="emit('close')">返回学生端</button>
-    </div>
-  </div>
-  <div v-else class="workspace">
+  <div class="workspace">
     <aside class="rail">
       <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>知识运营</div>
       <nav aria-label="知识运营">
@@ -236,11 +158,14 @@ onMounted(async () => {
       </nav>
       <div class="identity">
         <small>当前身份</small>
-        <p class="who-line"><b>{{ identity.user }}</b> · {{ roleName[identity.role] }}</p>
+        <p class="who-line"><b>{{ identity?.name }}</b> · 知识维护</p>
         <p class="hint">自己提交的条目需由另一位同事审核通过。</p>
-        <button class="switch" :disabled="busy" @click="signOut">切换账号</button>
       </div>
-      <div class="account"><button :disabled="busy" @click="emit('close')">返回学生端</button></div>
+      <div class="account">
+        <span class="avatar" aria-hidden="true">{{ (identity?.name || '知').slice(0, 1) }}</span>
+        <div><small>知识维护</small><strong>{{ identity?.username }}</strong></div>
+        <button type="button" :disabled="busy" @click="emit('logout')">退出</button>
+      </div>
     </aside>
 
     <main class="desk">
@@ -353,26 +278,9 @@ onMounted(async () => {
 <style scoped>
 .identity { margin-top:auto; padding-top:18px; border-top:1px solid #e3ebf7 }
 .identity small { display:block; color:#7c8aa6; font-size:.72rem; letter-spacing:.08em; margin-bottom:8px }
-.who-line { color:#1c2b4a; font-size:.95rem; margin:0 }
+.who-line { color:#1c2b4a; font-size:.92rem; margin:0 }
 .who-line b { font-weight:650 }
-.switch { margin-top:10px; width:100%; border:1px solid #d5e0f2; background:#fff; color:#3b6ef5; border-radius:8px; padding:7px 9px; font-size:.8rem; font-weight:600 }
-.switch:hover:enabled { background:#f4f8ff; border-color:#9cb8f5 }
-.hint { margin-top:9px; color:#7c8aa6; font-size:.72rem; line-height:1.55 }
-.login { min-height:100svh; display:grid; place-items:center; background:linear-gradient(135deg,#eef4ff 0%,#f6f8fd 50%,#f1f6fb 100%); padding:24px }
-.login-card { width:min(100%,420px); background:#fff; border:1px solid #e3ebf7; border-radius:16px; padding:clamp(22px,4vw,34px); box-shadow:0 28px 70px #2b4a7a24 }
-.login-card .brand { color:#1c2b4a; margin-bottom:14px; border-bottom:0; padding:0 }
-.login-card .mark { color:#3b6ef5 }
-.login-card h1 { font:700 1.55rem/1.3 var(--serif); color:#16233f }
-.login-hint { color:var(--muted); font-size:.84rem; margin:8px 0 6px; line-height:1.65 }
-.login-card label { display:block; font-size:.85rem; font-weight:600; margin:14px 0 5px; color:#33446a }
-.login-card input { width:100%; border:1px solid #cfdaeb; border-radius:8px; background:#fbfcff; color:var(--ink); padding:10px 12px; font-size:.95rem }
-.login-card input:focus { outline:none; border-color:#6b95fb; background:#fff; box-shadow:0 0 0 3px #3b6ef524 }
-.primary.block { width:100%; margin-top:18px }
-.login-error { color:#b42318; background:#fdf3f2; border:1px solid #f3c2bc; border-radius:8px; padding:8px 11px; font-size:.84rem; margin:12px 0 0 }
-.accounts { display:flex; flex-direction:column; gap:6px; margin-top:16px }
-.accounts button { border:1px dashed #d5e0f2; background:#f8fbff; color:#4a5f86; border-radius:8px; padding:8px; font-size:.8rem }
-.accounts button:hover:enabled { border-color:#9cb8f5; color:#1c2b4a; background:#f4f8ff }
-.back { margin-top:14px; width:100%; background:none; border:0; color:var(--muted); font-size:.85rem; text-decoration:underline }
+.hint { margin-top:8px; color:#7c8aa6; font-size:.72rem; line-height:1.55 }
 .toolbar { display:flex; flex-wrap:wrap; gap:14px; align-items:center; justify-content:space-between; margin:4px 0 20px }
 .chips { display:flex; gap:6px; flex-wrap:wrap }
 .chips button { border:1px solid #d5e0f2; background:#fff; color:#5c6a85; border-radius:999px; padding:6px 14px; font-size:.84rem }
@@ -416,5 +324,5 @@ onMounted(async () => {
 .sheet textarea { resize:vertical; line-height:1.7 }
 .pair { display:grid; grid-template-columns:1fr 1fr; gap:14px }
 .sheet-actions { display:flex; justify-content:flex-end; gap:10px; margin-top:20px }
-@media(max-width:760px) { .pair { grid-template-columns:1fr } .kmeta { gap:8px 16px } }
+@media(max-width:760px) { .identity { display:none } .pair { grid-template-columns:1fr } .kmeta { gap:8px 16px } }
 </style>

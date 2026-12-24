@@ -32,31 +32,22 @@ MERGE INTO knowledge_version (id, item_id, version_no, status, body, applicabili
      '先联系所在院系的学生事务窗口登记遗失情况，再核对补办材料、照片要求和领取方式。',
      '在校学生', '教学示例指南', DATE '2025-01-01', DATE '2030-12-31');
 
--- 工作人员端演示账号（成员 A 平台与权限）：口令均为 staff123，仅用于本地演示。
+-- 演示用工作人员测试账号：每个角色只保留一个账号，口令均为 staff123，仅用于本地演示。
+-- STAFF 同时具备编写与审核权限（仍不能审核自己编写或提交的条目）；
+-- AGENT 获授权全部四个部门，受理/回复仍只发生在被授权的部门范围内；
+-- ADMIN 只管理平台与账号，不自动获得知识审核或工单处理权限。
 -- 口令哈希为 PBKDF2（spring-security-crypto，与 StaffAuthController 的校验器一致）。
+-- 旧版按“编写/审核”和部门拆分的种子可能残留在已有 H2 文件中；按固定 id 清理旧种子，
+-- 不使用用户名模糊删除，以免误删管理员后来新建的账号。校验结束前不保留其他演示工作人员账号。
+DELETE FROM staff_account WHERE id IN ('st-staff02', 'st-agent02', 'st-agent03', 'st-agent04');
+
 MERGE INTO staff_account (id, username, name, password_hash, role, departments, enabled) KEY (username) VALUES
-    ('st-staff01', 'staff01', '林编辑', '1bbc786a7b70c91676927c631d5410177c8007938fbb19182cbb4c9559ae8bff02fd3468b04f4def0443e39ba1e11508',
+    ('st-staff01', 'staff01', '知识维护专员', '1bbc786a7b70c91676927c631d5410177c8007938fbb19182cbb4c9559ae8bff02fd3468b04f4def0443e39ba1e11508',
      'STAFF', '', TRUE);
 
 MERGE INTO staff_account (id, username, name, password_hash, role, departments, enabled) KEY (username) VALUES
-    ('st-staff02', 'staff02', '王审核', '1bbc786a7b70c91676927c631d5410177c8007938fbb19182cbb4c9559ae8bff02fd3468b04f4def0443e39ba1e11508',
-     'STAFF', '', TRUE);
-
-MERGE INTO staff_account (id, username, name, password_hash, role, departments, enabled) KEY (username) VALUES
-    ('st-agent01', 'agent01', '客服·教务处', '1bbc786a7b70c91676927c631d5410177c8007938fbb19182cbb4c9559ae8bff02fd3468b04f4def0443e39ba1e11508',
-     'AGENT', '教务处', TRUE);
-
-MERGE INTO staff_account (id, username, name, password_hash, role, departments, enabled) KEY (username) VALUES
-    ('st-agent02', 'agent02', '客服·后勤保障处', '1bbc786a7b70c91676927c631d5410177c8007938fbb19182cbb4c9559ae8bff02fd3468b04f4def0443e39ba1e11508',
-     'AGENT', '后勤保障处', TRUE);
-
-MERGE INTO staff_account (id, username, name, password_hash, role, departments, enabled) KEY (username) VALUES
-    ('st-agent03', 'agent03', '客服·学生事务中心', '1bbc786a7b70c91676927c631d5410177c8007938fbb19182cbb4c9559ae8bff02fd3468b04f4def0443e39ba1e11508',
-     'AGENT', '学生事务中心', TRUE);
-
-MERGE INTO staff_account (id, username, name, password_hash, role, departments, enabled) KEY (username) VALUES
-    ('st-agent04', 'agent04', '客服·校园卡服务中心', '1bbc786a7b70c91676927c631d5410177c8007938fbb19182cbb4c9559ae8bff02fd3468b04f4def0443e39ba1e11508',
-     'AGENT', '校园卡服务中心', TRUE);
+    ('st-agent01', 'agent01', '人工客服专员', '1bbc786a7b70c91676927c631d5410177c8007938fbb19182cbb4c9559ae8bff02fd3468b04f4def0443e39ba1e11508',
+     'AGENT', '教务处,学生事务中心,后勤保障处,校园卡服务中心', TRUE);
 
 MERGE INTO staff_account (id, username, name, password_hash, role, departments, enabled) KEY (username) VALUES
     ('st-admin01', 'admin01', '系统管理员', '1bbc786a7b70c91676927c631d5410177c8007938fbb19182cbb4c9559ae8bff02fd3468b04f4def0443e39ba1e11508',

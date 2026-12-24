@@ -17,7 +17,7 @@ function setHash(hash) {
   } catch { /* 仅用于刷新后回到同一视图，失败不影响功能 */ }
 }
 
-/** 按服务端返回的身份决定界面：学生进服务台，知识维护进运营台，客服/管理员进各自工作台。 */
+/** 按服务端返回的身份决定界面：学生进服务台，三个工作人员角色共用统一登录与退出流程。 */
 function apply(identity) {
   message.value = ''
   account.value = identity || null
@@ -78,9 +78,9 @@ onUnmounted(() => window.removeEventListener('session-expired', expired))
   <template v-else>
     <HomePage v-if="view === 'home'" @login="openLogin" />
     <LoginPage v-else-if="view === 'login'" :message="message" @login="apply" @home="backHome" />
-    <AdminKnowledge v-else-if="view === 'admin'" @identity="apply" @close="clearSession" />
+    <AdminKnowledge v-else-if="view === 'admin' && account" :identity="account" @logout="clearSession" />
     <AdminConsole v-else-if="view === 'console' && account" :identity="account" @logout="clearSession" @back="clearSession" />
-    <StaffHome v-else-if="view === 'staff' && account" :identity="account" @logout="clearSession" @back="clearSession" />
+    <StaffHome v-else-if="view === 'staff' && account" :identity="account" @logout="clearSession" />
     <StudentDesk v-else-if="account" :key="account.username" :student="account" @logout="apply(null)" />
     <HomePage v-else @login="openLogin" />
   </template>

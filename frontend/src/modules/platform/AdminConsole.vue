@@ -182,7 +182,7 @@ onMounted(() => { loadAudit(); loadStaff(); loadMeta() })
               </select>
             </label>
             <form class="inline" @submit.prevent="loadAudit">
-              <label class="inline">主体 <input v-model.trim="auditActor" placeholder="如 林编辑 / system" maxlength="40"></label>
+              <label class="inline">主体 <input v-model.trim="auditActor" placeholder="如 知识维护专员 / system" maxlength="40"></label>
               <button class="ghost" type="submit" :disabled="auditLoading">筛选</button>
             </form>
           </div>

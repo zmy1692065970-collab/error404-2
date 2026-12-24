@@ -9,9 +9,9 @@
   2. 未登录拦截（401/403）
   3. 学生注册登录、规则问答、历史记录、回答反馈
   4. 流式问答 SSE（token + done 事件）
-  5. 知识运营闭环：新建草稿 → 提交 → 自审被拒(403) → 他人审核通过 → 发布 → 下架
-  6. 人工咨询工单闭环：提交 → 客服受理 → 客服回复 → 学生补充 → 关闭 → 重新开启
-  7. 部门越权与入参校验（400 / 403）
+  5. 知识运营：新建草稿 → 提交 → 自审被拒(403) → 作者撤回（仅一个知识维护演示账号，跨人审核由后端测试覆盖）
+  6. 人工咨询闭环：幂等提交 → 受理/回复 → 学生补充/确认 → 重新开启/撤销 → 终态写入拦截
+  7. 角色越权与入参校验（400 / 403；授权部门隔离由后端测试用临时限定部门账号覆盖）
 退出码：0 全部通过；1 存在失败用例。
 """
 import http.cookiejar
@@ -21,6 +21,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import uuid
 
 if hasattr(sys.stdout, 'reconfigure'):
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -179,7 +180,6 @@ def test_student_chat(suffix):
 
 def test_knowledge_flow(suffix):
     editor = login_staff('staff01')
-    reviewer = login_staff('staff02')
     draft = {
         'title': f'E2E 冒烟条目 {suffix}',
         'category': '其他',
@@ -199,44 +199,75 @@ def test_knowledge_flow(suffix):
     status, _, _ = editor.post(f'/api/v1/admin/knowledge/{vid}/approve')
     check('knowledge.self_review_forbidden', status == 403, status)
 
-    status, approved, _ = reviewer.post(f'/api/v1/admin/knowledge/{vid}/approve')
-    check('knowledge.other_reviewer_approves', status == 200 and approved.get('status') == '已发布' and approved.get('versionId') == vid, f'{status} {approved}')
-
-    status, offline, _ = reviewer.post(f'/api/v1/admin/knowledge/{vid}/offline')
-    check('knowledge.offline', status == 200 and offline.get('status') == '已下架', f'{status} {offline}')
-    return editor, reviewer
+    status, withdrawn, _ = editor.post(f'/api/v1/admin/knowledge/{vid}/withdraw')
+    check('knowledge.owner_withdraws_pending', status == 200 and withdrawn.get('status') == '草稿', f'{status} {withdrawn}')
 
 
 def test_ticket_flow(suffix):
     student, _ = register_student(suffix, 'ticket')
-    status, ticket, _ = student.post('/api/v1/tickets', {'text': 'E2E 自动测试：宿舍楼下路灯坏了三天，请安排检修。', 'department': '后勤保障处', 'consent': True})
+    request_id = str(uuid.uuid4())
+    submission = {'text': 'E2E 自动测试：宿舍楼下路灯坏了三天，请安排检修。', 'department': '后勤保障处',
+                  'consent': True, 'requestId': request_id}
+    status, ticket, _ = student.post('/api/v1/tickets', submission)
     tid = ticket.get('id') if isinstance(ticket, dict) else None
     check('ticket.create', status == 201 and tid and ticket.get('status') == '待受理', f'{status} {ticket}')
 
-    agent_logistics = login_staff('agent02')
-    agent_academic = login_staff('agent01')
-    status, staff_list, _ = agent_logistics.get('/api/v1/tickets/staff')
-    check('ticket.agent_sees_department_tickets', status == 200 and any(t.get('id') == tid for t in staff_list), status)
-    status, _, _ = agent_academic.get(f'/api/v1/tickets/{tid}')
-    check('ticket.other_department_forbidden', status == 403, status)
+    status, replay, _ = student.post('/api/v1/tickets', submission)
+    check('ticket.create_idempotent_replay', status == 201 and isinstance(replay, dict) and replay.get('id') == tid,
+          f'{status} {replay}')
+    status, _, _ = student.post('/api/v1/tickets', {**submission, 'text': '同一个请求标识但内容不同'})
+    check('ticket.create_request_conflict', status == 409, status)
 
-    status, accepted, _ = agent_logistics.post(f'/api/v1/tickets/{tid}/accept')
+    agent = login_staff('agent01')
+    status, staff_list, _ = agent.get('/api/v1/tickets/staff')
+    check('ticket.agent_sees_department_tickets', status == 200 and any(t.get('id') == tid for t in staff_list), status)
+    staff = login_staff('staff01')
+    status, _, _ = staff.get(f'/api/v1/tickets/{tid}')
+    check('ticket.non_agent_forbidden', status == 403, status)
+
+    status, accepted, _ = agent.post(f'/api/v1/tickets/{tid}/accept')
     check('ticket.agent_accept', status == 200 and accepted.get('ticket', {}).get('status') == '处理中', f'{status} {accepted}')
 
-    status, detail, _ = agent_logistics.post(f'/api/v1/tickets/{tid}/messages', {'body': '已收到报修，今天下午安排维修师傅处理。'})
+    status, detail, _ = agent.post(f'/api/v1/tickets/{tid}/messages', {'body': '已收到报修，今天下午安排维修师傅处理。'})
     check('ticket.agent_reply', status == 200 and len(detail.get('messages', [])) == 1 and detail['ticket']['status'] == '已回复', f'{status} {detail}')
 
     status, detail, _ = student.get(f'/api/v1/tickets/{tid}')
     check('ticket.student_reads_reply', status == 200 and len(detail.get('messages', [])) == 1, f'{status} {detail}')
 
     status, detail, _ = student.post(f'/api/v1/tickets/{tid}/messages', {'body': '谢谢，麻烦尽快。'})
-    check('ticket.student_follow_up', status == 200 and len(detail.get('messages', [])) == 2, f'{status} {detail}')
+    check('ticket.student_follow_up', status == 200 and len(detail.get('messages', [])) == 2
+          and detail.get('ticket', {}).get('status') == '处理中', f'{status} {detail}')
 
+    status, _, _ = student.post(f'/api/v1/tickets/{tid}/close')
+    check('ticket.close_waits_for_agent_reply', status == 409, status)
+
+    status, detail, _ = agent.post(f'/api/v1/tickets/{tid}/messages', {'body': '维修师傅已到场，路灯已恢复。'})
+    check('ticket.agent_answers_follow_up', status == 200 and len(detail.get('messages', [])) == 3
+          and detail.get('ticket', {}).get('status') == '已回复', f'{status} {detail}')
     status, closed, _ = student.post(f'/api/v1/tickets/{tid}/close')
     check('ticket.student_close', status == 200 and closed.get('ticket', {}).get('status') == '已关闭', f'{status} {closed}')
-
+    status, again, _ = student.post(f'/api/v1/tickets/{tid}/close')
+    check('ticket.student_close_idempotent', status == 200 and again.get('ticket', {}).get('status') == '已关闭',
+          f'{status} {again}')
+    status, _, _ = student.post(f'/api/v1/tickets/{tid}/withdraw')
+    check('ticket.closed_cannot_be_withdrawn', status == 409, status)
     status, reopened, _ = student.post(f'/api/v1/tickets/{tid}/reopen')
     check('ticket.student_reopen', status == 200 and reopened.get('ticket', {}).get('status') == '待受理', f'{status} {reopened}')
+
+    second_id = str(uuid.uuid4())
+    status, second, _ = student.post('/api/v1/tickets', {'text': 'E2E 自动测试：将撤销的咨询单。', 'department': '教务处',
+                                                         'consent': True, 'requestId': second_id})
+    sid = second.get('id') if isinstance(second, dict) else None
+    status, withdrawn, _ = student.post(f'/api/v1/tickets/{sid}/withdraw')
+    check('ticket.student_withdraw', status == 200 and withdrawn.get('ticket', {}).get('status') == '已撤销',
+          f'{status} {withdrawn}')
+    status, again, _ = student.post(f'/api/v1/tickets/{sid}/withdraw')
+    check('ticket.student_withdraw_idempotent', status == 200 and again.get('ticket', {}).get('status') == '已撤销',
+          f'{status} {again}')
+    status, _, _ = student.post(f'/api/v1/tickets/{sid}/messages', {'body': '撤销后还能补充吗？'})
+    check('ticket.withdrawn_rejects_student_message', status == 409, status)
+    status, _, _ = agent.post(f'/api/v1/tickets/{sid}/accept')
+    check('ticket.withdrawn_rejects_accept', status == 409, status)
 
     status, _, _ = student.post('/api/v1/tickets', {'text': '缺少同意', 'department': '后勤保障处', 'consent': False})
     check('ticket.consent_required', status == 400, status)

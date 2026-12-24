@@ -9,6 +9,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.SimpleJdbcInsert;
@@ -17,11 +18,11 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * 人工咨询单状态机与消息流水（成员 B 工单回复闭环）。
+ * 人工咨询单状态机与消息流水（成员 D：人工咨询）。
  *
- * <p>状态：待受理 → 处理中（客服受理）→ 已回复（客服回复）；已回复 → 处理中（学生追问）；
- * 任意未关闭状态 → 已关闭（学生确认解决）；已关闭 → 待受理（学生重新开启）。
- * 已关闭的咨询单不允许继续发送消息。</p>
+ * <p>待受理 → 处理中（授权部门客服受理）→ 已回复（客服答复）→ 已关闭（学生确认解决）。
+ * 学生追问把已回复改为处理中；学生可在未关闭、未撤销时撤销；已关闭可由学生重新开启为待受理。
+ * 每次状态写入都以读取到的状态为条件，避免并发操作相互覆盖；终态不可继续写入消息。</p>
  */
 @Service
 public class TicketService {
@@ -29,6 +30,7 @@ public class TicketService {
     public static final String PROCESSING = "处理中";
     public static final String REPLIED = "已回复";
     public static final String CLOSED = "已关闭";
+    public static final String WITHDRAWN = "已撤销";
 
     public static final String AUTHOR_STUDENT = "STUDENT";
     public static final String AUTHOR_AGENT = "AGENT";
@@ -39,6 +41,7 @@ public class TicketService {
     public static final String ACT_MESSAGE = "TICKET_MESSAGE_SENT";
     public static final String ACT_CLOSED = "TICKET_CLOSED";
     public static final String ACT_REOPENED = "TICKET_REOPENED";
+    public static final String ACT_WITHDRAWN = "TICKET_WITHDRAWN";
     public static final String TARGET = "TICKET";
 
     record Ticket(String id, String text, String department, String status, Instant createdAt, Instant updatedAt,
@@ -48,6 +51,7 @@ public class TicketService {
     record Row(String id, String student, String department, String status) {}
 
     private static final int MESSAGE_LIMIT = 1000;
+    private static final int REQUEST_ID_LIMIT = 64;
 
     private final JdbcTemplate db;
     private final AuditService audit;
@@ -60,12 +64,46 @@ public class TicketService {
     }
 
     @Transactional
-    public Ticket create(PlatformIdentity student, String text, String department) {
+    public Ticket create(PlatformIdentity student, String text, String department, String requestId) {
+        String key = requestId == null || requestId.isBlank() ? UUID.randomUUID().toString() : requestId.strip();
+        if (key.length() > REQUEST_ID_LIMIT) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请求标识不能超过 64 个字符");
+        }
+        Row existing = rowByRequest(student.id(), key);
+        if (existing != null) return sameSubmission(existing, text, department);
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         var ticket = new Ticket(UUID.randomUUID().toString(), text, department, PENDING, now, now, 0, null, null);
-        db.update("INSERT INTO student_ticket(id,student,summary,department,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?)",
-                ticket.id(), student.id(), text, department, PENDING, Timestamp.from(now), Timestamp.from(now));
+        try {
+            db.update("INSERT INTO student_ticket(id,student,summary,department,status,created_at,updated_at,request_id) "
+                            + "VALUES (?,?,?,?,?,?,?,?)",
+                    ticket.id(), student.id(), text, department, PENDING, Timestamp.from(now), Timestamp.from(now), key);
+        } catch (DuplicateKeyException race) {
+            // 同一学生用同一请求标识并发重试：唯一索引只放行一笔，另一笔返回已创建的单据。
+            Row winner = rowByRequest(student.id(), key);
+            if (winner == null) throw race;
+            return sameSubmission(winner, text, department);
+        }
         audit.record(student, ACT_CREATED, TARGET, ticket.id(), AuditService.RESULT_SUCCESS, "提交人工咨询");
+        return ticket;
+    }
+
+    /** 兼容不携带请求标识的旧 API；显式标识才具备跨请求幂等保护。 */
+    @Transactional
+    public Ticket create(PlatformIdentity student, String text, String department) {
+        return create(student, text, department, null);
+    }
+
+    private Row rowByRequest(String student, String requestId) {
+        return db.query("SELECT id,student,department,status FROM student_ticket WHERE student=? AND request_id=?",
+                (r, n) -> new Row(r.getString(1), r.getString(2), r.getString(3), r.getString(4)),
+                student, requestId).stream().findFirst().orElse(null);
+    }
+
+    private Ticket sameSubmission(Row existing, String text, String department) {
+        Ticket ticket = detail(existing).ticket();
+        if (!ticket.text().equals(text) || !ticket.department().equals(department)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "该请求标识已用于其他提交，请重新提交");
+        }
         return ticket;
     }
 
@@ -106,11 +144,19 @@ public class TicketService {
     @Transactional
     public Detail addMessage(PlatformIdentity actor, Row row, boolean agent, String body) {
         Row latest = row(row.id());
-        if (CLOSED.equals(latest.status())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "咨询单已关闭，请重新开启后再发送消息");
-        }
         String text = requiredMessage(body);
+        requireOpen(latest);
+        if (agent && PENDING.equals(latest.status())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "咨询单尚未受理，请先受理后再回复");
+        }
+        String next = agent ? REPLIED : (REPLIED.equals(latest.status()) ? PROCESSING : latest.status());
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        // 只有读取后状态未变化才提交本次消息；并发关闭/撤回后这里影响 0 行，整个事务随之回滚。
+        int updated = db.update("UPDATE student_ticket SET status=?, updated_at=? WHERE id=? AND status=?",
+                next, Timestamp.from(now), row.id(), latest.status());
+        if (updated != 1) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "咨询单状态已变化，请刷新后重试");
+        }
         var values = new java.util.HashMap<String, Object>();
         values.put("ticket_id", row.id());
         values.put("author_kind", agent ? AUTHOR_AGENT : AUTHOR_STUDENT);
@@ -119,8 +165,6 @@ public class TicketService {
         values.put("body", text);
         values.put("created_at", Timestamp.from(now));
         long messageId = insert.executeAndReturnKey(values).longValue();
-        String next = agent ? REPLIED : (REPLIED.equals(latest.status()) ? PROCESSING : latest.status());
-        db.update("UPDATE student_ticket SET status=?, updated_at=? WHERE id=?", next, Timestamp.from(now), row.id());
         audit.record(actor, agent ? ACT_REPLIED : ACT_MESSAGE, TARGET, row.id(), AuditService.RESULT_SUCCESS,
                 agent ? "客服回复" : "学生追加消息");
         return detail(row);
@@ -129,12 +173,21 @@ public class TicketService {
     @Transactional
     public Detail close(PlatformIdentity student, Row row) {
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
-        int updated = db.update("UPDATE student_ticket SET status=?, updated_at=? WHERE id=? AND status<>?",
-                CLOSED, Timestamp.from(now), row.id(), CLOSED);
+        int updated = db.update("UPDATE student_ticket SET status=?, updated_at=? WHERE id=? AND status=?",
+                CLOSED, Timestamp.from(now), row.id(), REPLIED);
         if (updated == 1) {
             audit.record(student, ACT_CLOSED, TARGET, row.id(), AuditService.RESULT_SUCCESS, "学生确认已解决");
+            return detail(row);
         }
-        return detail(row(row.id()));
+        Row latest = row(row.id());
+        if (CLOSED.equals(latest.status())) return detail(latest);
+        if (PROCESSING.equals(latest.status())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "请等待客服答复后再确认是否解决");
+        }
+        if (PENDING.equals(latest.status())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "咨询单尚未受理，暂时不能确认解决");
+        }
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "当前状态不能确认解决，请刷新后重试");
     }
 
     @Transactional
@@ -144,8 +197,31 @@ public class TicketService {
                 PENDING, Timestamp.from(now), row.id(), CLOSED);
         if (updated == 1) {
             audit.record(student, ACT_REOPENED, TARGET, row.id(), AuditService.RESULT_SUCCESS, "学生重新开启");
+            return detail(row);
         }
-        return detail(row(row.id()));
+        if (CLOSED.equals(row(row.id()).status())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "咨询单状态已变化，请刷新后重试");
+        }
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "只有已关闭的咨询单可以重新开启");
+    }
+
+    /** 学生撤销尚未终结的咨询单；重复撤销返回当前状态且不重复记审计。 */
+    @Transactional
+    public Detail withdraw(PlatformIdentity student, Row row) {
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        int updated = db.update("UPDATE student_ticket SET status=?, updated_at=? "
+                        + "WHERE id=? AND status NOT IN (?,?)",
+                WITHDRAWN, Timestamp.from(now), row.id(), CLOSED, WITHDRAWN);
+        if (updated == 1) {
+            audit.record(student, ACT_WITHDRAWN, TARGET, row.id(), AuditService.RESULT_SUCCESS, "学生撤销咨询");
+            return detail(row);
+        }
+        Row latest = row(row.id());
+        if (WITHDRAWN.equals(latest.status())) return detail(latest);
+        if (CLOSED.equals(latest.status())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "已关闭的咨询单不能撤销");
+        }
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "咨询单状态已变化，请刷新后重试");
     }
 
     public List<Ticket> listByStudent(String student) {
@@ -186,5 +262,14 @@ public class TicketService {
         String text = body.strip();
         if (text.length() > MESSAGE_LIMIT) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "单条消息不能超过 1000 个字符");
         return text;
+    }
+
+    private static void requireOpen(Row row) {
+        if (CLOSED.equals(row.status())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "咨询单已关闭，请重新开启后再发送消息");
+        }
+        if (WITHDRAWN.equals(row.status())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "咨询单已撤销，请重新提交新的咨询单");
+        }
     }
 }

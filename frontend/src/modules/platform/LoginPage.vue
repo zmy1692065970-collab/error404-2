@@ -14,12 +14,8 @@ const visible = ref(false), pending = ref(false), error = ref('')
 
 const STUDENT_DEMO = { username: 'studemo1', password: 'pass1234', name: '学生演示账号', role: '学生' }
 const STAFF_ACCOUNTS = [
-  { username: 'staff01', password: 'staff123', name: '林编辑', role: '知识维护' },
-  { username: 'staff02', password: 'staff123', name: '王审核', role: '知识维护' },
-  { username: 'agent01', password: 'staff123', name: '客服·教务处', role: '人工客服' },
-  { username: 'agent02', password: 'staff123', name: '客服·后勤保障处', role: '人工客服' },
-  { username: 'agent03', password: 'staff123', name: '客服·学生事务中心', role: '人工客服' },
-  { username: 'agent04', password: 'staff123', name: '客服·校园卡服务中心', role: '人工客服' },
+  { username: 'staff01', password: 'staff123', name: '知识维护专员', role: '知识维护' },
+  { username: 'agent01', password: 'staff123', name: '人工客服专员', role: '人工客服 · 四部门' },
   { username: 'admin01', password: 'staff123', name: '系统管理员', role: '系统管理员' }
 ]
 

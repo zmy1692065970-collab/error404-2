@@ -19,7 +19,7 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/api/v1/tickets")
 class TicketController {
-    record Submission(String text, String department, boolean consent) {}
+    record Submission(String text, String department, boolean consent, String requestId) {}
     record Reply(String body) {}
 
     private final TicketService service;
@@ -43,7 +43,7 @@ class TicketController {
                 || !StaffAccountService.DEPARTMENTS.contains(requested.get(0))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
-        return service.create(student, text, requested.get(0));
+        return service.create(student, text, requested.get(0), input.requestId());
     }
 
     /** 学生只能看到自己提交的咨询单。 */
@@ -104,6 +104,13 @@ class TicketController {
     Detail reopen(HttpSession session, @PathVariable String id) {
         Access access = studentOwn(session, id);
         return service.reopen(access.identity(), access.row());
+    }
+
+    /** 学生撤销尚未终结的咨询单。 */
+    @PostMapping("/{id}/withdraw")
+    Detail withdraw(HttpSession session, @PathVariable String id) {
+        Access access = studentOwn(session, id);
+        return service.withdraw(access.identity(), access.row());
     }
 
     private record Access(PlatformIdentity identity, Row row, boolean agent) {}

@@ -1,5 +1,6 @@
 package com.campus.desk.tickets;
 
+import com.campus.desk.TempStaff;
 import com.campus.desk.TestStudents;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -36,7 +37,7 @@ class TicketFlowTest {
                 .andExpect(jsonPath("$.messages").isEmpty());
 
         // 客服受理 → 处理中
-        MockHttpSession agent = staffLogin("agent03");
+        MockHttpSession agent = staffLogin("agent01");
         api.perform(post("/api/v1/tickets/{id}/accept", id).session(agent))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.ticket.status").value("处理中"));
         api.perform(get("/api/v1/tickets/{id}", id).session(student))
@@ -106,18 +107,25 @@ class TicketFlowTest {
                 .contentType(MediaType.APPLICATION_JSON).content(body("我不是本人"))).andExpect(status().isNotFound());
         api.perform(post("/api/v1/tickets/{id}/close", id).session(otherStudent)).andExpect(status().isNotFound());
         api.perform(post("/api/v1/tickets/{id}/reopen", id).session(otherStudent)).andExpect(status().isNotFound());
+        api.perform(post("/api/v1/tickets/{id}/withdraw", id).session(otherStudent)).andExpect(status().isNotFound());
 
         // 学生不能受理；客服不能关闭/重开
         api.perform(post("/api/v1/tickets/{id}/accept", id).session(student)).andExpect(status().isForbidden());
-        MockHttpSession agent = staffLogin("agent03");
+        MockHttpSession agent = staffLogin("agent01");
         api.perform(post("/api/v1/tickets/{id}/close", id).session(agent)).andExpect(status().isForbidden());
         api.perform(post("/api/v1/tickets/{id}/reopen", id).session(agent)).andExpect(status().isForbidden());
 
-        // 非授权部门客服 403；普通工作人员 403
-        api.perform(get("/api/v1/tickets/{id}", id).session(staffLogin("agent02"))).andExpect(status().isForbidden());
-        api.perform(post("/api/v1/tickets/{id}/accept", id).session(staffLogin("agent02"))).andExpect(status().isForbidden());
-        api.perform(post("/api/v1/tickets/{id}/messages", id).session(staffLogin("agent02"))
-                .contentType(MediaType.APPLICATION_JSON).content(body("越权回复"))).andExpect(status().isForbidden());
+        // 种子客服 agent01 已授权全部部门，可处理学生事务中心咨询单；另用临时限定部门的客服验证越权仍被拒绝
+        String limitedAgent = TempStaff.create(db, "test_ticket_limited", "限定教务处客服", "AGENT", "教务处");
+        try {
+            api.perform(get("/api/v1/tickets/{id}", id).session(staffLogin(limitedAgent))).andExpect(status().isForbidden());
+            api.perform(post("/api/v1/tickets/{id}/accept", id).session(staffLogin(limitedAgent))).andExpect(status().isForbidden());
+            api.perform(post("/api/v1/tickets/{id}/messages", id).session(staffLogin(limitedAgent))
+                    .contentType(MediaType.APPLICATION_JSON).content(body("越权回复"))).andExpect(status().isForbidden());
+        } finally {
+            TempStaff.delete(db, limitedAgent);
+        }
+        // 普通知识维护工作人员和非客服角色 403
         api.perform(get("/api/v1/tickets/{id}", id).session(staffLogin("staff01"))).andExpect(status().isForbidden());
         api.perform(post("/api/v1/tickets/{id}/messages", id).session(staffLogin("staff01"))
                 .contentType(MediaType.APPLICATION_JSON).content(body("非客服回复"))).andExpect(status().isForbidden());
@@ -128,7 +136,11 @@ class TicketFlowTest {
         api.perform(post("/api/v1/tickets/{id}/messages", id).session(agent)
                 .contentType(MediaType.APPLICATION_JSON).content(body("长".repeat(1001)))).andExpect(status().isBadRequest());
 
-        // 工作台列表带更新时间与最后一条消息摘要
+        // 未受理不能越过受理直接回复；受理后工作台列表带更新时间与最后一条消息摘要
+        api.perform(post("/api/v1/tickets/{id}/messages", id).session(agent)
+                .contentType(MediaType.APPLICATION_JSON).content(body("尚未受理就回复"))).andExpect(status().isConflict());
+        api.perform(post("/api/v1/tickets/{id}/accept", id).session(agent))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.ticket.status").value("处理中"));
         api.perform(post("/api/v1/tickets/{id}/messages", id).session(agent)
                 .contentType(MediaType.APPLICATION_JSON).content(body("已安排师傅上门检查"))).andExpect(status().isOk());
         String staffList = api.perform(get("/api/v1/tickets/staff").session(agent))

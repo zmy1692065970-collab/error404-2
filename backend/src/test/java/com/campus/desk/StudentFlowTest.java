@@ -7,6 +7,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 import static org.junit.jupiter.api.Assertions.*;
@@ -18,6 +19,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class StudentFlowTest {
     @Autowired MockMvc api;
     @Autowired ObjectMapper json;
+    @Autowired JdbcTemplate db;
 
     @Test void answersWithEvidenceAndKeepsHistoryPrivate() throws Exception {
         api.perform(get("/api/v1/questions")).andExpect(status().isUnauthorized());
@@ -57,16 +59,22 @@ class StudentFlowTest {
                 .content("{\"text\":\"人工咨询在客服工作台可见性验证\",\"department\":\"学生事务中心\",\"consent\":true}"))
             .andExpect(status().isCreated());
 
-        String visible = api.perform(get("/api/v1/tickets/staff").session(staffLogin("agent03")))
+        String visible = api.perform(get("/api/v1/tickets/staff").session(staffLogin("agent01")))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
         assertTrue(visible.contains("人工咨询在客服工作台可见性验证"));
         assertTrue(visible.contains("学生事务中心"));
 
-        String otherDepartment = api.perform(get("/api/v1/tickets/staff").session(staffLogin("agent02")))
-                .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
-        assertFalse(otherDepartment.contains("人工咨询在客服工作台可见性验证"));
+        // 种子 agent01 覆盖全部部门；用一个临时限定教务处的客服验证其他部门仍看不到该单
+        String limitedAgent = TempStaff.create(db, "test_scope_ticket", "限定教务处客服", "AGENT", "教务处");
+        try {
+            String otherDepartment = api.perform(get("/api/v1/tickets/staff").session(staffLogin(limitedAgent)))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+            assertFalse(otherDepartment.contains("人工咨询在客服工作台可见性验证"));
+        } finally {
+            TempStaff.delete(db, limitedAgent);
+        }
 
         api.perform(get("/api/v1/tickets/staff").session(student)).andExpect(status().isForbidden());
         api.perform(get("/api/v1/tickets/staff").session(staffLogin("staff01"))).andExpect(status().isForbidden());

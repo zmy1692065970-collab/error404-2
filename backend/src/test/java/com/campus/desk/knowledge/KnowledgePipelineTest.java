@@ -1,10 +1,13 @@
 package com.campus.desk.knowledge;
 
+import com.campus.desk.TempStaff;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -20,18 +23,28 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * K01~K07 审核发布流水线的端到端行为（RAG 关闭，验证状态机与持久化）。
- * 操作人身份来自成员 A 的统一登录会话（staff01=林编辑、staff02=王审核）。
+ * 演示种子只保留 staff01（知识维护）；跨人审核用测试内临时创建的同事账号验证，不增加演示账号。
  */
 @SpringBootTest(properties = {"campus.rag.enabled=false", "campus.rag.ingest-on-startup=false"})
 @AutoConfigureMockMvc
 class KnowledgePipelineTest {
     private static final String BASE = "/api/v1/admin/knowledge";
     private static final String EDITOR = "staff01";
-    private static final String REVIEWER = "staff02";
+    private static final String REVIEWER = "test_reviewer";
     @Autowired MockMvc api;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate db;
     private final Map<String, MockHttpSession> sessions = new HashMap<>();
+
+    @BeforeEach
+    void createTemporaryReviewer() {
+        TempStaff.create(db, REVIEWER, "临时审核员", "STAFF", "");
+    }
+
+    @AfterEach
+    void removeTemporaryReviewer() {
+        TempStaff.delete(db, REVIEWER);
+    }
 
     private MockHttpSession staffSession(String username) throws Exception {
         MockHttpSession cached = sessions.get(username);
@@ -88,7 +101,7 @@ class KnowledgePipelineTest {
         String id = item.path("versionId").asText();
         assertTrue(item.path("code").asText().startsWith("K-"));
         // 新建人显示为当前登录工作人员
-        assertEquals("林编辑", item.path("owner").asText());
+        assertEquals("知识维护专员", item.path("owner").asText());
 
         call("POST", BASE + "/" + id + "/submit", EDITOR, null)
             .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("待审核"));
@@ -104,8 +117,8 @@ class KnowledgePipelineTest {
 
         // 自己的操作在全局审计表可追查（成员 A 的 audit_event）
         assertEquals(1, db.queryForObject(
-            "SELECT COUNT(*) FROM audit_event WHERE action='KNOWLEDGE_APPROVED' AND target_id=? AND actor_name='王审核'",
-            Integer.class, id));
+                "SELECT COUNT(*) FROM audit_event WHERE action='KNOWLEDGE_APPROVED' AND target_id=? AND actor_name='临时审核员'",
+                Integer.class, id));
 
         call("POST", BASE + "/" + id + "/offline", REVIEWER, null)
             .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("已下架"));

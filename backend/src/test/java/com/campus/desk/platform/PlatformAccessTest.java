@@ -1,7 +1,9 @@
 package com.campus.desk.platform;
 
 import com.campus.desk.TestStudents;
+import com.campus.desk.TempStaff;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -44,7 +46,7 @@ class PlatformAccessTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.kind").value("STAFF"))
                 .andExpect(jsonPath("$.username").value("staff01"))
-                .andExpect(jsonPath("$.name").value("林编辑"))
+                .andExpect(jsonPath("$.name").value("知识维护专员"))
                 .andExpect(jsonPath("$.role").value("STAFF"))
                 .andExpect(jsonPath("$.departments").isEmpty());
 
@@ -53,7 +55,23 @@ class PlatformAccessTest {
                         .content(json.writeValueAsBytes(Map.of("username", "agent01", "password", "staff123"))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.role").value("AGENT"))
-                .andExpect(jsonPath("$.departments[0]").value("教务处"));
+                .andExpect(jsonPath("$.departments[0]").value("教务处"))
+                .andExpect(jsonPath("$.departments[1]").value("学生事务中心"))
+                .andExpect(jsonPath("$.departments[2]").value("后勤保障处"))
+                .andExpect(jsonPath("$.departments[3]").value("校园卡服务中心"));
+    }
+
+    @Test void seedKeepsOneDemoAccountPerRoleAndRemovesOldSplits() {
+        assertEquals(List.of("admin01", "agent01", "staff01"), db.queryForList(
+                "SELECT username FROM staff_account WHERE id LIKE 'st-%' ORDER BY username", String.class));
+        assertEquals(List.of("ADMIN", "AGENT", "STAFF"), db.queryForList(
+                "SELECT role FROM staff_account WHERE id LIKE 'st-%' ORDER BY role", String.class));
+        assertEquals(3, db.queryForObject(
+                "SELECT COUNT(*) FROM staff_account WHERE id LIKE 'st-%' AND enabled=TRUE", Integer.class));
+        assertEquals(0, db.queryForObject(
+                "SELECT COUNT(*) FROM staff_account WHERE username IN ('staff02','agent02','agent03','agent04')", Integer.class));
+        assertEquals(List.of("教务处", "学生事务中心", "后勤保障处", "校园卡服务中心"), PlatformSession.departments(
+                db.queryForObject("SELECT departments FROM staff_account WHERE username='agent01'", String.class)));
     }
 
     @Test void wrongPasswordAndDisabledAccountAreRejectedAndAudited() throws Exception {
@@ -66,13 +84,13 @@ class PlatformAccessTest {
                 "SELECT COUNT(*) FROM audit_event WHERE action='LOGIN_FAILED' AND actor_name='staff01'", Integer.class) >= 1);
 
         try {
-            db.update("UPDATE staff_account SET enabled=FALSE WHERE username='staff02'");
+            db.update("UPDATE staff_account SET enabled=FALSE WHERE username='staff01'");
             api.perform(post("/api/v1/auth/staff/login")
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content(json.writeValueAsBytes(Map.of("username", "staff02", "password", "staff123"))))
+                            .content(json.writeValueAsBytes(Map.of("username", "staff01", "password", "staff123"))))
                     .andExpect(status().isUnauthorized());
         } finally {
-            db.update("UPDATE staff_account SET enabled=TRUE WHERE username='staff02'");
+            db.update("UPDATE staff_account SET enabled=TRUE WHERE username='staff01'");
         }
     }
 
@@ -100,11 +118,10 @@ class PlatformAccessTest {
 
     @Test void departmentScopeIsCheckedPerRequest() throws Exception {
         MockHttpSession agent = staffLogin("agent01");
-        PlatformIdentity identity = PlatformSession.requireDepartment(agent, "教务处");
-        assertEquals("agent01", identity.username());
-        ResponseStatusException denied = assertThrows(ResponseStatusException.class,
-                () -> PlatformSession.requireDepartment(agent, "后勤保障处"));
-        assertEquals(HttpStatus.FORBIDDEN, denied.getStatusCode());
+        for (String department : List.of("教务处", "学生事务中心", "后勤保障处", "校园卡服务中心")) {
+            PlatformIdentity identity = PlatformSession.requireDepartment(agent, department);
+            assertEquals("agent01", identity.username());
+        }
 
         MockHttpSession anonymous = new MockHttpSession();
         ResponseStatusException unauthenticated = assertThrows(ResponseStatusException.class,
@@ -116,8 +133,17 @@ class PlatformAccessTest {
                 () -> PlatformSession.requireDepartment(student, "教务处"));
         assertEquals(HttpStatus.FORBIDDEN, wrongRole.getStatusCode());
 
-        MockHttpSession agentTwo = staffLogin("agent02");
-        assertEquals("agent02", PlatformSession.requireDepartment(agentTwo, "后勤保障处").username());
+        // 种子账号覆盖四部门，但权限仍按部门逐次校验：临时限定教务处的客服不能处理后勤单
+        String limitedUsername = TempStaff.create(db, "test_scope_platform", "限定教务处客服", "AGENT", "教务处");
+        try {
+            MockHttpSession limited = staffLogin(limitedUsername);
+            assertEquals(limitedUsername, PlatformSession.requireDepartment(limited, "教务处").username());
+            ResponseStatusException denied = assertThrows(ResponseStatusException.class,
+                    () -> PlatformSession.requireDepartment(limited, "后勤保障处"));
+            assertEquals(HttpStatus.FORBIDDEN, denied.getStatusCode());
+        } finally {
+            TempStaff.delete(db, limitedUsername);
+        }
     }
 
     @Test void logoutInvalidatesStaffSession() throws Exception {
