@@ -1,4 +1,4 @@
-param([ValidateSet('all', 'backend', 'frontend', 'rag')][string]$Only = 'all')
+﻿param([ValidateSet('all', 'backend', 'frontend', 'rag')][string]$Only = 'all')
 # 一键回归：后端 mvn test / 前端 pnpm build / RAG uv run pytest
 # 用法：.\dev.ps1 verify ；或 .\scripts\verify.ps1 -Only backend
 $ErrorActionPreference = 'Stop'

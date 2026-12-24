@@ -1,4 +1,4 @@
-param([switch]$SkipRag, [switch]$KeepServices)
+﻿param([switch]$SkipRag, [switch]$KeepServices)
 # 一键端到端冒烟：自动拉起缺失的后端/前端/RAG 服务，跑完 scripts/e2e_smoke.py 后停止本次启动的进程。
 # 用法：.\dev.ps1 e2e ；或 .\scripts\e2e.ps1 [-SkipRag] [-KeepServices]
 # 说明：RAG 需要 Docker 容器 campus-pg（5433）与 Ollama；缺失时自动跳过 RAG 检查，规则问答/知识/工单仍完整验证。

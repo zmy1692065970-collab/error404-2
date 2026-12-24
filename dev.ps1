@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory)][ValidateSet('backend', 'frontend', 'rag', 'verify', 'e2e')][string]$Service,
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest = @()
 )
