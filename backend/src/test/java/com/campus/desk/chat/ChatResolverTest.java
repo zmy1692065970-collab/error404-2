@@ -57,6 +57,21 @@ class ChatResolverTest {
         assertEquals(List.of("先联系院系登记"), tokens);
     }
 
+    @Test void cardLossPhraseVariantsUseThePublishedGuide() {
+        var resolver = new ChatResolver((topic, at) -> List.of(
+                new Evidence("校园卡挂失指南", "1", "各校区学生", "先办理挂失。")), noSemantic);
+        for (String question : List.of(
+                "校园卡丢了怎么办？",
+                "校园卡丢了怎么做？",
+                "校园卡丢了该如何处理？",
+                "校园卡丢了我该怎么办？",
+                "饭卡丢了以后要怎么挂失？")) {
+            var result = resolver.resolve(question, null, now);
+            assertEquals("ANSWERED", result.kind(), question);
+            assertEquals("校园卡挂失指南", result.evidence().title(), question);
+        }
+    }
+
     @Test void streamingForwardsSemanticTokens() {
         SemanticFallback semantic = new SemanticFallback() {
             @Override public Outcome answer(String question) {

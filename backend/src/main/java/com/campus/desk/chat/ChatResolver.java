@@ -130,7 +130,8 @@ class ChatResolver {
     // 整句匹配避免仅凭“校园卡”等词对收费、时限或个人结果作答。
     private static String topic(String q) {
         String card = "(校园卡|饭卡|一卡通)";
-        if (q.matches(card + "(丢了|遗失了?|丢失了?|不见了|掉了)(该?怎么办|要怎么挂失)?|" + card + "(怎么|如何)挂失|(如何|怎么)挂失" + card)) return "CARD_LOSS";
+        String action = "(?:该?要?(?:怎么办|怎么做|怎么弄|怎么处理|怎么挂失|如何处理|如何挂失))?";
+        if (q.matches(card + "(丢了|遗失了?|丢失了?|不见了|掉了)(?:以后|之后)?(?:我)?" + action + "|" + card + "(怎么|如何)挂失|(如何|怎么)挂失" + card)) return "CARD_LOSS";
         if (q.matches(card + "(去|要去)?(哪儿|哪里|哪个窗口)(补办|补卡)|" + card + "(补办|补卡)(地点|在哪里)|在哪里补办" + card)) return "CARD_DESK";
         if (q.matches("(怎么|如何)(申请|开具|开|办理)在读证明|在读证明(如何|怎么)(开具|开|申请|办理)")) return "ENROLLMENT";
         if (q.matches("宿舍(设施坏了|维修)?(怎么|如何)(报修|申请)|宿舍(的)?(灯|水龙头|门锁|空调)坏了(怎么办|怎么报修)?")) return "REPAIR";
